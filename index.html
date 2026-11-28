@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko" data-mode="guest">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#e7fbf4">
+  <meta name="description" content="햇살 군도에서 요새를 키우고 원정대를 이끄는 오리지널 기지 전략 게임">
+  <title>Emberhold — 햇살 군도</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./assets/sunlit/icon.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./src/app.js"></script>
+</head>
+<body>
+  <main class="game" id="game">
+    <div class="scene" id="scene">
+      <div class="terrain" id="terrain">
+        <div id="board" class="board"></div>
+        <div id="effects" class="effects" aria-hidden="true"></div>
+        <img id="treasure-decoration" class="treasure-decoration" src="./assets/sunlit/arcade/pinwheel.webp" alt="무지개 바람개비" hidden>
+        <button type="button" id="fishing-spot" class="fishing-spot" data-action="open-fishing" hidden>
+          <img src="./assets/sunlit/fishing/dock.webp" alt="" draggable="false">
+          <span>물가 낚시터</span>
+        </button>
+      </div>
+    </div>
+    <div class="winter-snow" id="winter-snow" aria-hidden="true" hidden></div>
+    <div class="vignette" aria-hidden="true"></div>
+    <header class="hud">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><span></span></div>
+        <div><h1>EMBERHOLD</h1><p>햇살 군도</p></div>
+      </div>
+      <div class="resource-strip" id="resources" aria-label="보유 자원"></div>
+      <div class="hud-actions">
+        <button type="button" class="account-button" id="account-button" data-action="account-open" hidden><span aria-hidden="true">☺</span><span id="account-label">로그인</span></button>
+        <button class="square-button help-button" id="help" aria-label="게임 도움말" title="게임 도움말">?</button>
+      </div>
+    </header>
+    <div class="map-heading">
+      <div class="map-kicker"><span></span><span id="map-kicker">본거지</span></div>
+      <h2 id="map-title">햇살 마을</h2>
+      <div id="map-subtitle" class="map-subtitle">꽃바람 섬</div>
+      <div class="map-actions">
+        <button type="button" class="map-expand" id="expand-village" data-action="open-expansion"><span aria-hidden="true">↗</span> 마을 확장</button>
+        <button type="button" class="map-expand winter-button" id="winter-button" data-action="open-winter" hidden><span aria-hidden="true">❄</span> 겨울 준비</button>
+        <button type="button" class="map-expand" id="defense-lineup" data-action="open-defense-lineup" hidden><span aria-hidden="true">⚑</span> 수비대 편성</button>
+        <button type="button" class="map-expand" id="defense-history" data-action="open-defense-history" hidden><span aria-hidden="true">◷</span> 방어 기록</button>
+      </div>
+    </div>
+    <aside class="left-panel" id="left-panel" aria-label="임무"></aside>
+    <aside class="detail-panel" id="detail-panel" aria-label="건물 정보"></aside>
+    <div class="map-controls">
+      <button class="square-button" id="zoom-out" aria-label="지도 축소" title="지도 축소">−</button>
+      <button class="square-button" id="zoom-reset" aria-label="지도 확대 초기화" title="지도 확대 초기화">⌖</button>
+      <button class="square-button" id="zoom-in" aria-label="지도 확대" title="지도 확대">+</button>
+    </div>
+    <div id="board-message" class="board-message" hidden></div>
+    <footer class="command-bar" id="commands" aria-label="게임 행동"></footer>
+    <div class="session-status"><span></span><span id="session-status">기기 내 자동 저장</span></div>
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <div class="map-live-region" id="pet-map-status" role="status"></div>
+    <dialog id="dialog" aria-labelledby="dialog-title"><div id="dialog-content"></div></dialog>
+  </main>
+  <dialog id="arcade-image-viewer" aria-labelledby="arcade-image-title">
+    <header class="arcade-image-header">
+      <h2 id="arcade-image-title">사진 크게 보기</h2>
+      <button type="button" class="square-button arcade-image-close" aria-label="사진 닫기">×</button>
+    </header>
+    <div class="arcade-image-viewport" tabindex="0" role="region" aria-label="확대한 사진 이동">
+      <div class="arcade-image-stage">
+        <img alt="" draggable="false" hidden>
+        <p class="arcade-image-message" role="status" hidden></p>
+      </div>
+    </div>
+    <footer class="arcade-image-controls" aria-label="사진 확대와 축소">
+      <button type="button" class="square-button" data-image-zoom="out" aria-label="사진 축소">−</button>
+      <output aria-label="확대 비율" title="화면에 맞춘 크기를 100%로 표시합니다"></output>
+      <button type="button" class="square-button" data-image-zoom="in" aria-label="사진 확대">+</button>
+      <button type="button" class="action quiet" data-image-zoom="fit">화면 맞춤</button>
+    </footer>
+  </dialog>
+</body>
+</html>
