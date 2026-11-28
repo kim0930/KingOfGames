@@ -645,7 +645,7 @@ function renderCommands() {
     ? command('open-train', '훈련 ' + state.queue.length + '명', '⚑', '출전 가능 ' + ready, 'training-active')
     : command('open-train', '훈련', '⚑', ready);
   paint(container, command('open-build', '건설', '⚒', '시설 배치') + training
-    + command('harvest-all', '모두 수확', '◆', '생산 자원 회수') + command('open-visits', '마을 구경', '⌂', '이웃과 예시 마을') + '<div class="command-divider"></div>'
+    + command('harvest-all', '모두 수확', '◆', '생산 자원 회수') + command('open-visits', '마을 구경', '⌂', guestOnly ? '예시 마을' : '이웃과 예시 마을') + '<div class="command-divider"></div>'
     + command('open-raids', '탐험 출발', '⚔', '섬 탐험', 'expedition'));
 }
 

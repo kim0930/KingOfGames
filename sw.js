@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'kingofgames-pages-';
-const CACHE = CACHE_PREFIX + 'v1';
+const CACHE = CACHE_PREFIX + 'v2';
 const sprites = ['terrain', 'keep', 'foundry', 'siphon', 'lodge', 'tower', 'mortar', 'cistern', 'vault', 'sentinel', 'weaver', 'beetle', 'pine',
   'hero-lumi', 'hero-miru', 'hero-naru', 'cloud-fox', 'acorn-golem'];
 const buildingSprites = ['keep', 'foundry', 'siphon', 'lodge', 'tower', 'mortar', 'cistern', 'vault'];
