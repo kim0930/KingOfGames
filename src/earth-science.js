@@ -1,5 +1,11 @@
 import { createSolarSystem } from './solar-system.js';
 import { imagePreviewButton, zoomableImage } from './arcade-image-viewer.js';
+import { geologyFigure, refreshGeology } from './earth-geology.js';
+import { plateGlobeFigure, plateGlobeControls, refreshPlateGlobe } from './earth-plate-globe.js';
+import { hotspotFigure } from './earth-volcanoes.js';
+import { quakeCases } from './earth-quakes.js';
+import { koreanQuakeComparison, quakeMapCard, refreshQuakeMap } from './earth-quake-map.js';
+import { QUAKE_QUEST } from './adventure.js';
 
 const photos = {
   fault: ['샌안드레아스 단층을 하늘에서 찍은 사진', '계곡을 가로지르는 긴 경계선을 찾아보세요.', 'Aerial-SanAndreas-CarrizoPlain.jpg', 'John Wiley', 'by/3.0'],
@@ -15,13 +21,12 @@ const photos = {
 const chapters = {
   quake: {
     name: '지진',
-    hook: '땅이 흔들리는 순간',
+    hook: '땅이 흔들리는 여러 이유',
     icon: '〰',
-    source: ['미국 지질조사국', 'https://www.usgs.gov/faqs/what-earthquake-and-what-causes-them-happen'],
     steps: [
-      { name: '힘이 쌓여요', title: '암석이 버티면서 힘이 쌓여요', text: '단층은 암석이 어긋날 수 있는 틈이에요. 양쪽 암석이 움직이려고 해도 마찰로 버티면 암석이 조금씩 휘어요.', view: '땅속 단층의 양쪽 암석이 서로 밀며 버티는 모습' },
-      { name: '단층이 움직여요', title: '단층에서 암석이 갑자기 미끄러져요', text: '암석이 마찰을 이기고 미끄러지면 쌓여 있던 에너지가 풀려요. 미끄러지기 시작한 땅속 지점이 진원이에요.', view: '암석이 갑자기 미끄러져 어긋나고, 단층 위 주황색 점에 진원이 생기는 모습' },
-      { name: '파동이 퍼져요', title: '지진파가 사방으로 퍼져요', text: '진원에서 시작된 흔들림이 땅속과 지표로 퍼져요. 진원 바로 위에 있는 지표의 지점이 진앙이에요.', view: '진원에서 파동이 퍼지고, 진원 바로 위 지표에 진앙이 표시된 모습' },
+      { name: '원인 살펴보기' },
+      { name: '지진이 시작돼요' },
+      { name: '파동이 퍼져요' },
     ],
   },
   mantle: {
@@ -30,9 +35,22 @@ const chapters = {
     icon: '◈',
     source: ['미국 지질조사국', 'https://pubs.usgs.gov/gip/dynamic/inside.html'],
     steps: [
-      { name: '지구 속', title: '지각과 핵 사이에 두꺼운 맨틀이 있어요', text: '맨틀은 대부분 고체 암석이에요. 아주 긴 시간이 지나면 맨틀 암석도 모양이 변하고 매우 천천히 움직여요.', view: '얇은 지각, 두꺼운 맨틀, 중심 방향의 핵이 위아래로 표시된 단면' },
-      { name: '맨틀의 흐름', title: '온도 차이로 암석이 천천히 움직여요', text: '주변보다 따뜻하고 밀도가 작은 암석은 위로, 차갑고 밀도가 큰 암석은 아래로 움직일 수 있어요. 화살표는 그 움직임을 단순하게 나타내요.', view: '맨틀의 따뜻한 부분에 위쪽 화살표, 차가운 부분에 아래쪽 화살표가 나타난 단면' },
-      { name: '판의 이동', title: '판도 조금씩 움직여요', text: '판은 지각과 맨틀의 가장 윗부분이 함께 움직이는 조각이에요. 차갑고 무거운 해양판이 아래로 가라앉으며 판을 끌어당기는 것도 이동에 영향을 줘요.', view: '얇은 해양판이 다른 판 아래의 맨틀 쪽으로 내려가는 단면' },
+      { name: '지구 속', title: '지각과 핵 사이에 두꺼운 맨틀이 있어요', text: '맨틀은 대부분 고체 암석이에요. 아주 긴 시간이 지나면 맨틀 암석도 모양이 변하고 매우 천천히 움직여요.', view: '지구를 반으로 잘랐을 때 보이는 바깥쪽의 얇은 지각, 두꺼운 맨틀, 가운데의 핵' },
+      { name: '맨틀의 흐름', title: '온도 차이로 암석이 천천히 움직여요', text: '깊은 곳에서 데워진 암석은 밀도가 작아져 올라가고, 위쪽에서 식은 암석은 밀도가 커져 내려갈 수 있어요. 맨틀의 고체 암석이 아주 오랜 시간에 걸쳐 모양을 바꾸며 순환하는 모습을 단순하게 그렸어요.', view: '주황빛 암석층은 가운데서 솟아오르고, 푸른빛 암석층은 양옆에서 내려가 아래쪽으로 돌아오는 맨틀 단면' },
+      {
+        name: '판의 이동',
+        title: '지구본으로 보는 판의 이동',
+        text: '지구 표면은 지각과 맨틀의 가장 윗부분이 함께 움직이는 여러 판으로 나뉘어요. 화살표는 그 지점에서 이웃 판을 기준으로 어느 쪽으로 움직이는지 보여 줘요. 화살표의 길이와 재생 속도는 실제 이동 속도와 달라요.',
+        globe: true,
+      },
+      {
+        name: '흐름과 판의 이동',
+        title: '해령에서 해구와 화산까지',
+        text: '해령에서는 판 사이로 올라온 마그마가 식어 새 해양 지각이 돼요. 오른쪽 해구에서는 오래된 해양판이 가라앉으면서 물을 내보내요. 이 물 때문에 위쪽 맨틀 일부가 더 낮은 온도에서도 녹을 수 있어요. 그곳에서 생긴 마그마가 올라와 분출하면 용암과 화산재가 쌓여 대륙에 화산이 자라요.',
+        view: '왼쪽 해령의 마그마가 새 해양 지각을 만드는 단면. 오른쪽에서는 가라앉는 해양판에서 물이 빠져나와 위쪽 맨틀 일부를 녹이고, 마그마가 대륙판을 지나 화산을 만들어요.',
+        source: 'https://volcanoes.usgs.gov/about/edu/dynamicplanet/nutshell.php',
+        fullWidth: true,
+      },
     ],
   },
   solar: {
@@ -86,6 +104,7 @@ const chapters = {
 const MOON_TICKS = 120;
 const MOON_CYCLE_DAYS = 29.5;
 const TICKS_PER_PHASE = MOON_TICKS / chapters.moon.steps.length;
+const MYANMAR_VIDEO = '_OeLRK0rkCE';
 
 const videos = {
   solar: {
@@ -164,30 +183,51 @@ function photoCredit(key) {
   return '<small class="earth-credit">사진 ' + original + ' · ' + terms + ' · 크기 및 형식 조정</small>';
 }
 
-function quakeScene(index, description) {
-  return '<div class="earth-diagram earth-quake" data-step="' + index + '" role="img" aria-label="' + description + '">'
-    + '<span class="earth-land earth-land-left"></span><span class="earth-land earth-land-right"></span>'
-    + '<span class="earth-fault-label">단층</span><span class="earth-force earth-force-left">→</span><span class="earth-force earth-force-right">←</span>'
-    + '<span class="earth-epicenter">진앙</span><span class="earth-focus">진원</span>'
-    + '<span class="earth-ripple"></span><span class="earth-ripple earth-ripple-later"></span></div>';
+function myanmarQuakeVideo() {
+  const watch = 'https://www.youtube.com/watch?v=' + MYANMAR_VIDEO;
+  return '<details class="earth-video earth-video-remote"><summary>실제 영상 보기 · 2025년 미얀마 지진</summary>'
+    + '<div class="earth-video-content">'
+    + '<p>2025년 3월 28일 미얀마 만달레이 지진(규모 7.7) 때 찍힌 영상이에요. 정문과 울타리 너머의 땅이 옆으로 어긋나는 순간을 모형과 비교해 보세요.</p>'
+    + '<p>' + external(watch, 'YouTube에서 원래 영상 보기') + '</p>'
+    + '<div class="earth-remote-player"></div><template>'
+    + '<iframe src="https://www.youtube-nocookie.com/embed/' + MYANMAR_VIDEO + '?playsinline=1"'
+    + ' title="2025년 미얀마 지진의 사가잉 단층 움직임" loading="lazy"'
+    + ' allow="encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>'
+    + '</template><small class="earth-credit">영상 게시 Seismic Kiwi · '
+    + external('https://earthquake.usgs.gov/earthquakes/eventpage/us7000pn9s/executive', '미국 지질조사국 사건 기록')
+    + '</small></div></details>';
 }
 
-function mantleScene(index, description) {
-  return '<div class="earth-diagram earth-mantle" data-step="' + index + '" role="img" aria-label="' + description + '">'
-    + '<span class="earth-crust">지각</span><span class="earth-mantle-layer">맨틀</span><span class="earth-core">핵 방향</span>'
-    + '<span class="earth-heat">↑<small>따뜻한 암석</small></span><span class="earth-cool">↓<small>차가운 암석</small></span>'
-    + '<span class="earth-slab"></span><span class="earth-slab-label">가라앉는 해양판 ↘</span></div>';
+function refreshRemoteVideo(container) {
+  const details = container.querySelector('.earth-video-remote');
+  if (!details || details.dataset.ready) return;
+  details.dataset.ready = 'true';
+  const player = details.querySelector('.earth-remote-player');
+  const template = details.querySelector('template');
+  details.addEventListener('toggle', () => {
+    if (details.open) {
+      if (!player.firstElementChild) player.append(template.content.cloneNode(true));
+    } else {
+      player.replaceChildren();
+    }
+  });
 }
 
-export function createEarthScience(art, control) {
+export function createEarthScience(art, control, completeQuakeQuest) {
   const solar = createSolarSystem(control);
   let chapter = 'quake';
   let selected = {};
+  let quakeCause = 'divergent';
+  let compareKorea = false;
+  let quakeQuestMiss = false;
   let moonTick = 0;
 
   function reset() {
     chapter = 'quake';
     selected = {};
+    quakeCause = 'divergent';
+    compareKorea = false;
+    quakeQuestMiss = false;
     moonTick = 0;
     solar.reset();
   }
@@ -196,6 +236,18 @@ export function createEarthScience(art, control) {
     if (command === 'earth-chapter' && Object.hasOwn(chapters, value)) chapter = value;
     if (chapter === 'solar') {
       solar.handle(command, value);
+      return;
+    }
+    if (chapter === 'quake') {
+      if (command === 'earth-quake-cause' && Object.hasOwn(quakeCases, value)) {
+        quakeCause = value;
+        compareKorea = false;
+      }
+      if (command === 'earth-quake-view') compareKorea = value === 'korea';
+      if (command === 'earth-quest-answer' && quakeCause === 'transform' && !compareKorea) {
+        if (value === 'sideways') completeQuakeQuest?.();
+        if (value === 'vertical' || value === 'apart') quakeQuestMiss = true;
+      }
       return;
     }
     if (command === 'earth-step') {
@@ -236,6 +288,21 @@ export function createEarthScience(art, control) {
   function refresh(container) {
     solar.refresh(container);
     refreshMoon(container);
+    if (chapter === 'mantle') {
+      refreshGeology(container);
+      refreshPlateGlobe(container);
+    }
+    if (chapter === 'quake') {
+      const details = quakeCases[quakeCause];
+      refreshGeology(container, step => {
+        container.querySelector('.earth-summary p').textContent = details.text[step];
+        for (const button of container.querySelectorAll('[data-quake-stage]')) {
+          button.setAttribute('aria-pressed', String(Number(button.dataset.quakeStage) === step));
+        }
+      });
+      refreshQuakeMap(container);
+      refreshRemoteVideo(container);
+    }
   }
 
   function setMoonTick(value, container) {
@@ -302,25 +369,60 @@ export function createEarthScience(art, control) {
       + '<p>' + clip.description + '</p><small class="earth-credit">영상 ' + credit + '</small></div></details>';
   }
 
-  function scene(step, index) {
+  function scene(step) {
     if (chapter === 'moon') return moonScene();
-    if (chapter === 'quake' || chapter === 'mantle') {
-      const model = chapter === 'quake' ? quakeScene(index, step.view) : mantleScene(index, step.view);
-      return '<figure class="earth-figure">' + model + '<figcaption>움직임을 단순하게 나타낸 모형</figcaption></figure>'
-        + photo(chapter === 'quake' ? 'fault' : 'mantle-photo');
-    }
     return '<figure class="earth-figure earth-illustration">' + zoomableImage(art('earth/' + step.image), step.view)
       + '<figcaption>' + (step.image === 'humpback' ? '관찰 삽화' : '화석과 지질 자료를 바탕으로 상상한 장면') + '</figcaption></figure>'
       + photo(chapter === 'evolution' ? 'humpback-photo' : step.image + '-photo', chapter === 'evolution' ? '오늘날 고래와 비교해요' : '사진 속 단서');
   }
 
-  function render() {
+  function quakeChoices() {
+    const groups = [
+      ['판 경계에서', ['divergent', 'subduction', 'collision', 'transform']],
+      ['그 밖의 원인', ['intraplate', 'volcanic', 'induced', 'collapse']],
+    ];
+    return '<div class="earth-quake-choices">' + groups.map(([title, causes]) =>
+      '<div class="earth-quake-group" role="group" aria-label="' + title + '"><span class="earth-quake-group-title" aria-hidden="true">'
+      + title + '</span><div class="earth-quake-buttons">' + causes.map(cause =>
+        button(quakeCases[cause].name, 'earth-quake-cause', cause, 'earth-step earth-quake-choice', quakeCause === cause)
+      ).join('') + '</div></div>'
+    ).join('') + '</div>';
+  }
+
+  function quakeViews() {
+    return '<div class="earth-quake-views" role="group" aria-label="지진 살펴보기">'
+      + button('유형별 모형과 사례', 'earth-quake-view', 'models', 'earth-step', !compareKorea)
+      + button('경주·포항 비교', 'earth-quake-view', 'korea', 'earth-step', compareKorea) + '</div>';
+  }
+
+  function quakeQuestCard(phase) {
+    return '<section class="quake-quest-card" aria-labelledby="quake-quest-heading">'
+      + '<h3 id="quake-quest-heading" tabindex="-1">' + QUAKE_QUEST.title + '</h3>'
+      + (phase
+        ? '<p>단층 양쪽의 땅은 경계를 따라 옆으로 어긋났어요. 별 ' + QUAKE_QUEST.reward.renown
+          + '개, 숨은 동굴 단서와 영입 추천서 1장을 얻었어요.</p>'
+          + '<button type="button" class="action primary" data-action="quake-cave-map">숨은 동굴 보러 가기</button>'
+        : '<p>단층 양쪽의 땅은 어느 방향으로 어긋났나요?</p>'
+          + (quakeQuestMiss ? '<p id="quake-quest-hint" class="quake-quest-hint" role="status" tabindex="-1">'
+            + '모형에서 단층 양쪽의 화살표가 단층선을 따라 어떻게 움직이는지 살펴보세요.</p>' : '')
+          + '<div class="quake-quest-options">'
+          + control('위아래로 어긋났어요', 'earth-quest-answer', 'vertical')
+          + control('단층선을 따라 옆으로 어긋났어요', 'earth-quest-answer', 'sideways')
+          + control('서로 벌어졌어요', 'earth-quest-answer', 'apart') + '</div>')
+      + '</section>';
+  }
+
+  function render(quakeQuest) {
     const active = chapters[chapter];
     const navigation = '<nav class="earth-topics" aria-label="지구과학 주제">' + Object.entries(chapters).map(([key, topic]) =>
       button((topic.image ? image(topic.image) : '<span class="earth-topic-icon earth-topic-' + key + '" aria-hidden="true">' + topic.icon + '</span>')
         + '<span><strong>' + topic.name + '</strong><small>' + topic.hook + '</small></span>', 'earth-chapter', key, 'earth-topic', chapter === key)
     ).join('') + '</nav>';
-    const reference = '<p class="earth-reference">더 알아보기 · ' + external(active.source[1], active.source[0]) + '</p>';
+    const quake = chapter === 'quake' ? quakeCases[quakeCause] : null;
+    const transform = quake && !compareKorea && quakeCause === 'transform';
+    const [sourceLabel, sourceURL] = quake ? ['미국 지질조사국', quake.source] : active.source;
+    const stepSource = active.steps?.[selected[chapter]]?.source;
+    const reference = '<p class="earth-reference">더 알아보기 · ' + external(stepSource ?? sourceURL, sourceLabel) + '</p>';
     if (chapter === 'solar') {
       return {
         title: '지구과학',
@@ -330,21 +432,43 @@ export function createEarthScience(art, control) {
     }
     const moon = chapter === 'moon';
     // Keep the Moon markup stable so village updates preserve the slider and video player.
-    const index = moon ? 0 : selected[chapter] ?? 0;
+    const index = moon || quake ? 0 : selected[chapter] ?? 0;
     const step = active.steps[index];
     const steps = '<div class="earth-steps" role="group" aria-label="' + active.name + ' 살펴보기">' + active.steps.map((item, i) =>
-      button((moon ? moonDisc(moonState(i * TICKS_PER_PHASE)) : '') + item.name,
+      quake ? '<button type="button" class="earth-step" data-quake-stage="' + i + '" aria-pressed="' + (index === i) + '">' + item.name + '</button>'
+        : button((moon ? moonDisc(moonState(i * TICKS_PER_PHASE)) : '') + item.name,
         'earth-step', i, 'earth-step', index === i)
     ).join('') + '</div>';
     const evolutionNote = chapter === 'evolution'
       ? '<p class="earth-context">진화는 여러 세대에 걸쳐 생물 무리의 특징이 달라지는 과정이에요. 여러 갈래로 나뉜 고래의 친척을 시대순으로 만나 보세요.</p>' : '';
+    const summary = '<section class="earth-summary" aria-labelledby="earth-heading"><h3 class="earth-active-heading" id="earth-heading" tabindex="-1">'
+      + (quake ? quake.title : step.title ?? step.name) + '</h3><p>' + (quake ? quake.text[index] : step.text) + '</p></section>';
+    let exhibit;
+    if (quake && compareKorea) {
+      exhibit = koreanQuakeComparison(external, control);
+    } else if (quake) {
+      exhibit = '<div class="earth-exhibit earth-quake-exhibit"><div class="earth-geology-notes">'
+        + geologyFigure(chapter, index, quake.view, quakeCause) + summary
+        + (transform ? quakeQuestCard(quakeQuest) + photo('fault', '실제 주향 이동 단층') : '')
+        + '</div>' + quakeMapCard(quakeCause, external) + '</div>';
+    } else if (step.globe) {
+      exhibit = '<div class="earth-exhibit earth-geology-exhibit">' + plateGlobeFigure()
+        + '<div class="earth-geology-notes">' + summary + plateGlobeControls(external) + '</div></div>' + hotspotFigure(external);
+    } else if (chapter === 'mantle') {
+      const model = geologyFigure(chapter, index, step.view);
+      exhibit = step.fullWidth ? model + summary
+        : '<div class="earth-exhibit earth-geology-exhibit">' + model
+          + '<div class="earth-geology-notes">' + summary + photo('mantle-photo') + '</div></div>';
+    } else {
+      exhibit = (moon ? moonSlider() : '') + '<div class="earth-exhibit">' + scene(step) + '</div>' + summary;
+    }
+    const studyControls = quake ? quakeViews() + (compareKorea ? '' : quakeChoices() + '<div class="earth-quake-stage-controls">' + steps
+      + '<button type="button" class="earth-quake-map-jump">실제 사례와 지도 ↓</button></div>') : steps;
+    const footage = transform ? myanmarQuakeVideo() : '';
     return {
       title: '지구과학',
-      body: '<div class="earth-study"' + (moon ? ' data-moon-tick="0"' : '') + '>' + navigation + evolutionNote + steps
-        + (moon ? moonSlider() : '') + '<div class="earth-exhibit">' + scene(step, index)
-        + '</div><section class="earth-summary" aria-labelledby="earth-heading"><h3 class="earth-active-heading" id="earth-heading" tabindex="-1">'
-        + (step.title ?? step.name) + '</h3><p>' + step.text + '</p></section>'
-        + video() + reference + '</div>',
+      body: '<div class="earth-study"' + (moon ? ' data-moon-tick="0"' : '') + '>' + navigation + evolutionNote + studyControls
+        + footage + exhibit + video() + (quake && compareKorea ? '' : reference) + '</div>',
       footer: '',
     };
   }

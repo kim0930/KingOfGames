@@ -1,7 +1,9 @@
-const CACHE_PREFIX = 'kingofgames-pages-';
-const CACHE = CACHE_PREFIX + 'v2';
+const CACHE_PREFIX = 'emberhold-';
+const CACHE = CACHE_PREFIX + 'sunlit-v95';
 const sprites = ['terrain', 'keep', 'foundry', 'siphon', 'lodge', 'tower', 'mortar', 'cistern', 'vault', 'sentinel', 'weaver', 'beetle', 'pine',
   'hero-lumi', 'hero-miru', 'hero-naru', 'cloud-fox', 'acorn-golem'];
+const heroArt = ['knight', 'mage', 'healer', 'archer', 'guardian', 'scout', 'druid', 'engineer', 'bard', 'elementalist']
+  .flatMap(job => [1, 2, 3, 4].map(style => './assets/sunlit/heroes/' + job + '-' + style + '.png'));
 const buildingSprites = ['keep', 'foundry', 'siphon', 'lodge', 'tower', 'mortar', 'cistern', 'vault'];
 const upgrades = [2, 3, 4, 5].flatMap(level => buildingSprites.map(name => './assets/sunlit/level-' + level + '/' + name + '.webp'));
 const builders = ['walk-a', 'walk-b', 'hammer-up', 'hammer-down'].map(frame => './assets/sunlit/builder/' + frame + '.webp');
@@ -43,8 +45,11 @@ const fishing = ['dock', 'pond', 'goldfish', 'minnow', 'perch', 'carp', 'puffer'
 const elementPhotos = 'h he li be b c n o f ne na mg al si p s cl ar k ca fe ni cu zn ag sn pt au hg pb'.split(' ')
   .map(symbol => './assets/elements/' + symbol + '.webp');
 const shell = [
+  './src/earth-geology.js', './src/earth-geology-art.js', './src/earth-quakes.js',
+  './src/earth-plate-globe.js', './src/earth-volcanoes.js', './assets/sunlit/earth/plate-globe-geometry.js',
+  './src/earth-quake-events.js', './src/earth-quake-map.js', './assets/sunlit/earth/quake-map-geometry.js',
   './', './index.html', './styles.css', './manifest.webmanifest', './src/app.js', './src/data.js', './src/history.js', './src/history-data.js',
-  './src/campaign.js', './src/online-rules.js', './src/online-battle.js', './src/online-panel.js', './src/adventure.js', './src/adventure-panel.js',
+  './src/campaign.js', './src/online-rules.js', './src/online-battle.js', './src/online-panel.js', './src/adventure.js', './src/adventure-panel.js', './src/recruit-quests.js',
   './src/garrison.js', './src/defense-history.js',
   './src/facilities.js', './src/facility-panel.js', './src/pet-performance.js', './assets/sunlit/shelter.png', './assets/sunlit/practice-yard.png',
   './src/football.js', './src/football-view.js', './src/football-panel.js',
@@ -52,7 +57,8 @@ const shell = [
   ...['player-teal-motion.png', 'player-orange-motion.png', 'keepers-motion.png'].map(name => './assets/sunlit/football/' + name),
   './src/history-comparison.js', './src/history-maps.js', './src/history-photos.js', './src/korean-history-topics.js', './src/history-king-media.js',
   './src/history-king-quiz.js', './src/arcade-image-viewer.js', './src/daily-missions.js',
-  './src/biology.js', './src/biology-data.js', ...biology, './src/hero.js', './src/hero-panel.js', './src/battle-attacks.js',
+  './src/biology.js', './src/biology-data.js', ...biology, './src/hero.js', './src/hero-catalog.js', './src/hero-roster.js', './src/hero-panel.js', './src/hero-skills.js', './src/battle-effects.js', ...heroArt,
+  './src/math-chapter.js', './src/math-data.js',
   './src/model.js', './src/account.js', './src/save.js', './src/roamers.js', './src/builders.js', './src/formation.js', './src/arcade.js', './src/arcade-rules.js', './src/earth-science.js', './src/solar-system.js', './src/elements.js', './src/metal-activity.js', './src/metal-reactions.js', './src/mnemonics.js', './src/element-photos.js', './src/flame-colors.js', './src/fishing.js', './src/fishing-rules.js', './src/winter-rules.js', './src/winter.js',
   './assets/sunlit/winter-hearth.webp', './assets/sunlit/icon.png', './assets/sunlit/icon-large.png', ...sprites.map(name => './assets/sunlit/' + name + '.webp'), ...upgrades, ...builders, ...residents, './assets/sunlit/arcade.webp', ...arcade, ...historyImages, ...earth, ...solar, ...fishing, ...elementPhotos,
 ];

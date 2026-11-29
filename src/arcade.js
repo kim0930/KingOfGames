@@ -4,8 +4,13 @@ import { createEarthScience } from './earth-science.js';
 import { createBiology } from './biology.js';
 import { createHistory } from './history.js';
 import { historyChapters } from './history-data.js';
+import { historyEventKey } from './history-comparison.js';
+import { createMathChapter } from './math-chapter.js';
+import { dailyRecruitQuest, QUAKE_QUEST, RECRUIT_LETTERS_REQUIRED, recruitLetterCount } from './adventure.js';
+import { RECRUIT_SUBJECTS } from './recruit-quests.js';
 
 const games = {
+  math: ['수학', '덧셈·뺄셈부터 분수, 도형, 그래프까지 예제를 보고 연습해요.'],
   hidden: ['숨은 그림 찾기', '정원에서 목록에 있는 물건 다섯 가지를 찾아요.', 'apple'],
   differences: ['틀린 그림 찾기', '두 그림을 비교해 달라진 곳 다섯 군데를 찾아요.', 'pinwheel'],
   multiplication: ['구구단 기록 도전', '구구단 10문제를 풀고 나만의 최고 기록을 세워요.', 'star'],
@@ -28,12 +33,13 @@ function control(label, name, value = '', style = 'action quiet', disabled = fal
     + (description ? ' aria-label="' + description + '"' : '') + (disabled ? ' disabled' : '') + '>' + label + '</button>';
 }
 
-export function createArcade(art, readRecord, recordTime, finishRound = () => {}) {
+export function createArcade(art, readRecord, recordTime, finishRound = () => {}, completeQuakeQuest, finishRecruitQuest) {
   let round = null;
   const elements = createElementGame(control, () => finishRound('elements'));
-  const earth = createEarthScience(art, control);
+  const earth = createEarthScience(art, control, completeQuakeQuest);
   const biology = createBiology(art, control, () => finishRound('biology'));
   const history = createHistory(art, control, () => finishRound('korean-history'));
+  const math = createMathChapter(control, () => finishRound('math'));
 
   function picture(item) {
     return '<img src="' + art('arcade/' + item) + '" alt="" draggable="false">';
@@ -48,6 +54,8 @@ export function createArcade(art, readRecord, recordTime, finishRound = () => {}
       earth.reset();
     } else if (type === 'biology') {
       biology.reset();
+    } else if (type === 'math') {
+      math.reset();
     } else if (Object.hasOwn(historyChapters, type)) {
       history.reset();
     } else if (type === 'hidden' || type === 'differences') {
@@ -139,13 +147,49 @@ export function createArcade(art, readRecord, recordTime, finishRound = () => {}
     round = null;
   }
 
-  function handle(command, value) {
+  function openQuestLesson([game, topic, detail]) {
+    open(game);
+    if (game === 'earth') {
+      earth.handle('earth-chapter', topic);
+      if (detail !== undefined) earth.handle(topic === 'quake' ? 'earth-quake-cause' : 'earth-step', detail);
+    } else if (game === 'math') {
+      math.handle('math-topic', topic);
+      if (detail !== undefined) math.handle('math-section', detail);
+    } else {
+      history.handle(game, 'history-compare-event', historyEventKey(game, topic));
+    }
+  }
+
+  function handle(command, value, state) {
     if (command === 'library') { reset(); return; }
     if (command === 'open') { open(value); return; }
+    if (command === 'earth-quest') {
+      open('earth');
+      earth.handle('earth-quake-cause', 'transform');
+      return;
+    }
+    if (command === 'recruit-quest-open') {
+      const quest = dailyRecruitQuest(state, value);
+      if (quest) round = { type: 'recruit-quest', quest, missed: false };
+      return;
+    }
     if (!round) return;
+    if (round.type === 'recruit-quest') {
+      const { quest } = round;
+      if (command === 'recruit-quest-study') openQuestLesson(quest.lesson);
+      if (command === 'recruit-quest-answer') {
+        const current = dailyRecruitQuest(state, quest.subject);
+        const choice = quest.choices[value];
+        if (current.day !== quest.day || current.completed || typeof choice !== 'string') return;
+        if (choice === quest.answer) finishRecruitQuest?.(quest, choice);
+        else round.missed = true;
+      }
+      return;
+    }
     if (round.type === 'elements') { elements.handle(command, value); return; }
     if (round.type === 'earth') { earth.handle(command, value); return; }
     if (round.type === 'biology') { biology.handle(command, value); return; }
+    if (round.type === 'math') { math.handle(command, value); return; }
     if (Object.hasOwn(historyChapters, round.type)) {
       round.type = history.handle(round.type, command, value) ?? round.type;
       return;
@@ -167,6 +211,7 @@ export function createArcade(art, readRecord, recordTime, finishRound = () => {}
   }
 
   function cover(id, item) {
+    if (id === 'math') return '<span class="math-cover" aria-hidden="true"><span>+</span><span>×</span></span>';
     if (id === 'elements') return elementBadge(ELEMENTS[7]);
     if (id === 'earth') return '<img class="earth-cover" src="' + art('earth/triceratops') + '" alt="" draggable="false">';
     if (id === 'biology') return '<img class="bio-cover" src="' + art('biology/frog') + '" alt="" draggable="false">';
@@ -254,17 +299,68 @@ export function createArcade(art, readRecord, recordTime, finishRound = () => {}
       + '</div>';
   }
 
-  function render() {
+  function recruitQuests(state) {
+    const quakeDone = state.adventure?.quakeQuest;
+    const letters = recruitLetterCount(state);
+    const quest = '<div class="recruit-quest-row"><div><span class="recruit-quest-subject">특별 의뢰</span><h4>'
+      + QUAKE_QUEST.title + '</h4><p>'
+      + (quakeDone ? '추천서 1장과 숨은 동굴 단서를 받았어요.'
+        : '지진 모형을 관찰하면 추천서 1장, 별 ' + QUAKE_QUEST.reward.renown + '개와 숨은 동굴 단서를 받아요.')
+      + '</p></div>' + control(quakeDone ? '지진 의뢰 다시 보기' : '지진 의뢰 시작', 'earth-quest', '', 'action quiet') + '</div>';
+    const now = Date.now();
+    const daily = Object.keys(RECRUIT_SUBJECTS).map(subject => {
+      const { title, label, completed } = dailyRecruitQuest(state, subject, now);
+      return '<div class="recruit-quest-row" data-subject="' + subject + '"><div><span class="recruit-quest-subject">' + label + '</span><h4>' + title + '</h4><p>'
+        + (completed ? '추천서 받음' : '완료 보상 · 추천서 1장') + '</p></div>'
+        + control(completed ? '해설 보기' : '의뢰 시작', 'recruit-quest-open', subject, 'action quiet', false,
+          label + ' ' + (completed ? '해설 보기' : '의뢰 시작')) + '</div>';
+    }).join('');
+    return '<section class="recruit-letters recruit-letter-quests" aria-labelledby="recruit-quests-title">'
+      + '<div class="recruit-letter-heading"><h3 id="recruit-quests-title" tabindex="-1">영입 추천서 의뢰</h3>'
+      + '<strong class="recruit-letter-count">보유 ' + letters + '장</strong></div>'
+      + '<p>매일 한국 시간 자정에 과목별 의뢰가 바뀌어요. 추천서 ' + RECRUIT_LETTERS_REQUIRED + '장으로 영웅 한 명의 영입 비용을 절반으로 줄여요.</p>'
+      + '<div class="recruit-quest-list">' + daily + quest + '</div>'
+      + (letters >= RECRUIT_LETTERS_REQUIRED
+        ? '<button type="button" class="action primary" data-action="open-hero">영웅 영입 보러 가기</button>' : '') + '</section>';
+  }
+
+  function renderRecruitQuest(state) {
+    const { quest, missed } = round;
+    const { subject, day, label, title, prompt, hint, choices, explanation } = quest;
+    const current = dailyRecruitQuest(state, subject);
+    let task;
+    if (day !== current.day) {
+      task = '<p id="daily-quest-result" tabindex="-1">오늘의 의뢰가 바뀌었어요.</p>'
+        + control('새 의뢰 열기', 'recruit-quest-open', subject, 'action primary');
+    } else if (current.completed) {
+      task = '<p id="daily-quest-result" class="recruit-quest-result" role="status" tabindex="-1"><strong>추천서 1장 획득</strong> ' + explanation + '</p>';
+    } else {
+      task = (missed ? '<p id="daily-quest-hint" class="quake-quest-hint" role="status" tabindex="-1">' + hint + '</p>' : '')
+        + '<div class="recruit-quest-answers">' + choices.map((choice, index) => control(choice, 'recruit-quest-answer', index)).join('') + '</div>';
+    }
+    return '<section class="recruit-letters recruit-quest-detail" data-subject="' + subject + '" aria-labelledby="daily-quest-title">'
+      + '<span class="recruit-quest-subject">' + label + '</span><h3 id="daily-quest-title" tabindex="-1">' + title + '</h3>'
+      + '<p class="recruit-quest-prompt">' + prompt + '</p>' + task
+      + (day === current.day ? control('관련 학습 보기', 'recruit-quest-study') : '') + '</section>';
+  }
+
+  function render(state) {
     const label = '배움 게임장';
-    if (!round) return { title: label, label: '내 마을', body: library(), footer: '', library: true };
-    const listButton = control('게임 목록', 'library');
+    if (!round) return { title: label, label: '내 마을', body: recruitQuests(state) + library(), footer: '', library: true };
+    if (round.type === 'recruit-quest') {
+      return { title: '오늘의 추천서 의뢰', label, body: renderRecruitQuest(state), footer: control('다른 의뢰 보기', 'library') };
+    }
+    const subject = Object.hasOwn(historyChapters, round.type) ? 'history' : round.type;
+    const listButton = control('게임 목록', 'library') + (Object.hasOwn(RECRUIT_SUBJECTS, subject)
+      ? control('오늘의 ' + RECRUIT_SUBJECTS[subject].label + ' 의뢰', 'recruit-quest-open', subject) : '');
     if (round.type === 'biology') return { ...biology.render(), label, footer: listButton };
+    if (round.type === 'math') return { ...math.render(), label, footer: listButton };
     if (Object.hasOwn(historyChapters, round.type)) {
       const panel = history.render(round.type);
       return { ...panel, label, footer: listButton };
     }
     if (round.type === 'elements' || round.type === 'earth') {
-      const panel = round.type === 'earth' ? earth.render() : elements.render();
+      const panel = round.type === 'earth' ? earth.render(state.adventure?.quakeQuest) : elements.render();
       return { ...panel, label, footer: listButton + panel.footer };
     }
     const [title, directions] = games[round.type];

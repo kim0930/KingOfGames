@@ -6,15 +6,18 @@ import { createOnlineReplay, replayOnlineBattle } from './online-battle.js';
 import { isOnlineBattle, ONLINE_STEP } from './online-rules.js';
 import { expeditionModes, renderOnlinePanel } from './online-panel.js';
 import { defenseResult, renderDefenseHistory } from './defense-history.js';
-import { ADVENTURE_ACTIVITIES, attemptMedals, raidMedals, recordAdventure } from './adventure.js';
-import { medalChecklist, medalCount, medalStars, renderTreasure } from './adventure-panel.js';
+import { ADVENTURE_ACTIVITIES, attemptMedals, raidMedals, recordAdventure, recordRecruitLetter } from './adventure.js';
+import { medalChecklist, medalCount, medalStars, renderQuakeCave, renderQuakeCaveCard, renderTreasure } from './adventure-panel.js';
 import { activePet, petTrick, PRACTICE_FIELDS, SHELTER_ANIMALS } from './facilities.js';
 import { renderPractice, renderShelter, showPetPlay } from './facility-panel.js';
 import { validSave } from './save.js';
 import { dailyMissionList, recordDailyProgress, refreshDailyMissions } from './daily-missions.js';
-import { activeHeroId, battleSpellBook, battleSpellUsed, DEFAULT_HERO, HEROES, heroProgress, heroRecord, heroStats, SPELLS } from './hero.js';
+import { activeHeroId, battleHeroSlots, battleSpellBook, battleSpellUsed, DEFAULT_HERO, HEROES, HERO_GROWTH, HERO_PARTY_LIMIT,
+  heroDeploymentSlot, heroParty, heroProgress, heroRecord, heroStats, SPELLS } from './hero.js';
 import { renderHeroPanel } from './hero-panel.js';
-import { playBattleAttack } from './battle-attacks.js';
+import { renderHeroOptions } from './hero-roster.js';
+import { HERO_SKILLS, SIGNATURE_LEVEL } from './hero-skills.js';
+import { playBattleAttack, playHeroSignature, playHeroSpell } from './battle-effects.js';
 import { garrisonHp, garrisonLimit, villageGarrison } from './garrison.js';
 import { createRoamers } from './roamers.js';
 import { createBuilders } from './builders.js';
@@ -55,6 +58,7 @@ let publishingVillage = false;
 let tileScale = 1;
 let selectedUnit = Object.keys(UNITS).find(kind => state.troops[kind]) || 'sentinel';
 let spellPicker = false;
+let selectedCaster = 0;
 let placement = null;
 let modal = null;
 let zoom = 1;
@@ -142,10 +146,14 @@ function replaceState(progress) {
   selected = null;
   visiting = null;
   selectedUnit = Object.keys(UNITS).find(kind => state.troops[kind]) || 'sentinel';
+  if (state.battle?.heroTeam && game.canDeployHero(state.battle, 0)) selectedUnit = 'hero:0';
   spellPicker = false;
+  selectedCaster = 0;
   $('combatants').replaceChildren();
+  $('effects').replaceChildren();
   if (state.battle?.outcome) showModal('result');
   else if (modal?.type === 'result') closeModal();
+  else if (modal?.type === 'quake-cave' && !state.adventure?.quakeQuest) showModal('raids');
   update();
   return migrated;
 }
@@ -288,7 +296,6 @@ function renderMap() {
   $('winter-button').hidden = !atHome;
   $('defense-lineup').hidden = !atHome;
   $('defense-history').hidden = guestOnly || !atHome;
-  $('account-button').hidden = guestOnly;
   $('account-button').disabled = Boolean(defenseReplay);
   $('help').disabled = Boolean(defenseReplay);
   if (atHome) {
@@ -299,7 +306,7 @@ function renderMap() {
   }
   $('fishing-spot').hidden = Boolean(battle || visiting || placement);
   $('treasure-decoration').hidden = !atHome || !state.adventure?.treasureCleared;
-  $('map-kicker').textContent = defenseReplay ? '방어 다시 보기' : visiting ? '마을 구경' : defending ? '방어 훈련'
+  $('map-kicker').textContent = defenseReplay ? '방어 다시 보기' : visiting?.revenge ? '복수 정찰' : visiting ? '마을 구경' : defending ? '방어 훈련'
     : practice ? '마법 연습장' : online ? raid.region : raid ? '원정 중' : '내 마을';
   $('map-title').textContent = defenseReplay ? '햇살 마을' : visiting?.name ?? raid?.name ?? '햇살 마을';
   const region = visiting?.region ?? raid?.region ?? '꽃바람 섬';
@@ -307,13 +314,16 @@ function renderMap() {
   paint($('map-subtitle'), safeText(region) + ' <span>·</span> ' + safeText(descriptor));
 
   const activeTiles = [];
-  if (placement || (battle && !defenseReplay && !defending && !battle.outcome
-    && (game.canDeployHero(battle) || Object.values(game.battleTroops(state)).some(count => count > 0)))) {
+  const deploying = battle && !defenseReplay && !defending && !battle.outcome;
+  if (deploying) selectedUnit = raidUnit();
+  const heroPlacement = deploying && battle.heroTeam && heroDeploymentSlot(selectedUnit) !== undefined;
+  if (placement || (deploying && selectedUnit)) {
     for (let y = bounds.min; y <= bounds.max; y++) {
       for (let x = bounds.min; x <= bounds.max; x++) {
-        if (battle ? !game.deployTile(x, y, expansion) : game.tileAt(state, x, y) || game.defenseAt(state, x, y)) continue;
+        if (battle ? !game.battleDeployTile(battle, selectedUnit, x, y) : game.tileAt(state, x, y) || game.defenseAt(state, x, y)) continue;
         const outer = !battle && !game.insideBoard(x, y, 0);
-        activeTiles.push('<button type="button" class="tile ' + (battle ? 'deploy-tile' : placement?.defense ? 'defense-tile' : outer ? 'expanded-tile' : '')
+        activeTiles.push('<button type="button" class="tile ' + (battle ? 'deploy-tile' + (heroPlacement ? ' hero-deploy-tile' : '')
+          : placement?.defense ? 'defense-tile' : outer ? 'expanded-tile' : '')
           + '" data-action="tile" data-tile="' + x + ',' + y + '" style="' + positionStyle(x, y) + '" aria-label="'
           + (battle ? '배치' : placement?.defense ? '수비' : '설치') + ' 위치 ' + (x - bounds.min + 1) + ', ' + (y - bounds.min + 1) + '"><i></i></button>');
       }
@@ -324,6 +334,12 @@ function renderMap() {
           + positionStyle(unit.x, unit.y) + '">' + (index + 1) + '</span>');
       }
     }
+  }
+  for (const guard of visiting?.revenge?.garrison.units ?? []) {
+    activeTiles.push('<span class="sprite combatant troop hostile garrison-unit" role="img" aria-label="상대 수비병 '
+      + UNITS[guard.kind].name + '" style="' + positionStyle(guard.x, guard.y) + '--sprite:' + garrisonSize(guard.kind)
+      + ';--facing:1;z-index:' + (41 + (guard.x + guard.y) * 10) + '"><img src="' + art(UNITS[guard.kind].art)
+      + '" alt="" draggable="false"><span class="garrison-badge" aria-hidden="true">수비</span></span>');
   }
   paint($('tiles'), activeTiles.join(''));
   const center = (GRID_SIZE - 1) / 2;
@@ -337,10 +353,8 @@ function renderMap() {
 
   if (!battle) {
     const buildings = visiting?.buildings ?? state.buildings;
-    const heroes = Object.keys(HEROES).flatMap(id => {
-      const hero = heroRecord(state, id);
-      return hero ? [{ id, level: heroProgress(hero, id).level }] : [];
-    });
+    const heroes = [...new Set([...heroParty(state), ...Object.keys(state.heroes ?? {}).reverse(), state.hero ? DEFAULT_HERO : null])]
+      .filter(Boolean).slice(0, 3).map(id => ({ id, level: heroProgress(heroRecord(state, id), id).level }));
     const reserved = visiting ? [] : formation.sync(buildings, state.troops, expansion, game.troopLimit(state), heroes);
     roamers.setLayout(buildings, expansion, reserved, visiting ? null : activePet(state));
     paint($('village'), buildings.map(building => {
@@ -394,7 +408,7 @@ function renderCombatants() {
   const battle = defenseReplay?.player.state.battle ?? state.battle;
   const defending = battle.mode === 'defense';
   const home = defending || Boolean(defenseReplay);
-  const draw = (entity, type, source, size, maxHp) => {
+  const draw = (entity, type, source, size, maxHp, palette = '') => {
     const key = type.split(' ').at(-1) + entity.id;
     entities.add(key);
     let element = document.getElementById(key);
@@ -403,6 +417,7 @@ function renderCombatants() {
       element.id = key;
       element.className = 'sprite combatant ' + type;
       element.innerHTML = '<span class="health"><i></i></span><img alt="" draggable="false" src="' + source + '">';
+      if (palette) element.querySelector('img').dataset.heroPalette = palette;
       if (type.endsWith('garrison-unit')) {
         element.setAttribute('role', 'img');
         element.setAttribute('aria-label', (home ? '아군 수비병 ' : '상대 수비병 ') + UNITS[entity.kind].name);
@@ -421,6 +436,9 @@ function renderCombatants() {
     element.classList.toggle('walking', Boolean(entity.walking));
     element.classList.toggle('shielded', entity.shieldUntil > battle.elapsed);
     element.classList.toggle('quieted', entity.quietUntil > battle.elapsed);
+    element.classList.toggle('bulwark', entity.bulwarkUntil > battle.elapsed);
+    element.classList.toggle('rooted', entity.rootUntil > battle.elapsed);
+    element.classList.toggle('inspired', entity.inspiredUntil > battle.elapsed);
   };
   for (const item of battle.buildings) draw(item, home ? 'friendly' : 'enemy', buildingArt(item), buildingSize(item), item.maxHp);
   for (const unit of battle.troops) {
@@ -432,24 +450,39 @@ function renderCombatants() {
   for (const guard of battle.garrison?.units ?? []) {
     if (guard.hp <= 0) continue;
     draw(guard, home ? 'troop garrison-unit' : 'troop hostile garrison-unit',
-      art(UNITS[guard.kind].art), guard.kind === 'golem' || guard.kind === 'beetle' ? 62 : 54, garrisonHp(guard.kind));
+      art(UNITS[guard.kind].art), garrisonSize(guard.kind), garrisonHp(guard.kind));
   }
-  const heroId = battle.heroKind ?? DEFAULT_HERO;
-  if (battle.hero?.hp > 0) {
-    draw(battle.hero, home ? 'troop hostile hero-combatant' : 'troop hero-combatant',
-      art(HEROES[heroId].art), 68, heroStats(battle.heroLevel, heroId).hp);
-  } else if (defending && battle.heroLevel) {
-    const keep = battle.buildings.find(item => item.kind === 'keep');
-    draw({ id: 1, x: keep.x + .53, y: keep.y + .12, hp: keep.hp }, 'troop hero-defender', art(HEROES[heroId].art), 60, keep.maxHp);
+  for (const slot of battleHeroSlots(battle)) {
+    const heroId = slot.heroKind ?? DEFAULT_HERO;
+    const hero = HEROES[heroId];
+    if (slot.hero?.hp > 0) {
+      draw(slot.hero, home ? 'troop hostile hero-combatant' : 'troop hero-combatant',
+        art(hero.art), 68, heroStats(slot.heroLevel, heroId).hp, hero.palette);
+    } else if (defending) {
+      const keep = battle.buildings.find(item => item.kind === 'keep');
+      draw({ id: 1, x: keep.x + .53, y: keep.y + .12, hp: keep.hp }, 'troop hero-defender', art(hero.art), 60, keep.maxHp, hero.palette);
+    }
   }
   for (const element of layer.children) {
     if (!entities.has(element.id)) element.remove();
   }
 }
 
+function garrisonSize(kind) {
+  return kind === 'golem' || kind === 'beetle' ? 62 : 54;
+}
+
 function renderLeft() {
   const panel = $('left-panel');
-  panel.hidden = Boolean(visiting);
+  panel.hidden = Boolean(visiting && !visiting.revenge);
+  if (visiting?.revenge) {
+    const { garrison } = visiting.revenge;
+    const count = garrison.units.length + garrison.waves.flatMap(wave => wave.kinds).length;
+    paint(panel, '<div class="panel-eyebrow">상대 마을</div><h3>수비 살펴보기</h3>'
+      + '<div class="battle-meta"><span>햇살 성</span><strong>Lv. ' + n(visiting.keepLevel) + '</strong></div>'
+      + '<div class="battle-meta garrison-info"><span>' + (garrison.positions ? '배치된 수비병' : '자동 출동 수비병') + '</span><strong>' + n(count) + '명</strong></div>');
+    return;
+  }
   if (visiting) return;
   if (defenseReplay) {
     const { summary, player } = defenseReplay;
@@ -565,36 +598,71 @@ function command(name, label, glyph, hint, style = '') {
 }
 
 function raidUnit(troops = game.battleTroops(state)) {
-  const available = kind => kind === 'hero' ? game.canDeployHero(state.battle) : troops[kind] > 0;
+  const battle = state.battle;
+  const available = kind => {
+    const index = heroDeploymentSlot(kind);
+    return index === undefined ? troops[kind] > 0 : game.canDeployHero(battle, index);
+  };
   if (available(selectedUnit)) return selectedUnit;
-  return Object.keys(UNITS).find(available) ?? (available('hero') ? 'hero' : null);
+  const heroes = battleHeroSlots(battle).map((_, index) => battle.heroTeam ? 'hero:' + index : 'hero');
+  return Object.keys(UNITS).find(available) ?? heroes.find(available) ?? null;
 }
 
-function raidSlot(kind, name, image, count, ready) {
+function raidSlot(kind, name, image, count, ready, palette = '') {
   const active = kind === selectedUnit;
   const hero = kind === 'hero';
   return '<button type="button" data-action="unit" data-value="' + kind + '" aria-label="' + name + ' ' + count
     + '" aria-pressed="' + active + '" class="unit-slot' + (active ? ' active' : '') + (hero ? ' hero-slot' : '') + '"'
-    + (ready ? '' : ' disabled') + '><img src="' + art(image) + '" alt=""><strong>' + count + '</strong></button>';
+    + (ready ? '' : ' disabled') + '><img src="' + art(image) + '" data-hero-palette="' + palette + '" alt=""><strong>' + count + '</strong></button>';
 }
 
-function spellControls(battle) {
-  const book = battleSpellBook(battle);
+function spellControls(battle, index = 0) {
+  const slot = battleHeroSlots(battle)[index];
+  if (!slot) return { toggle: '', menu: '' };
+  const book = battleSpellBook(slot);
   if (!book.length || battle.outcome) return { toggle: '', menu: '' };
-  const remaining = book.filter(id => !battleSpellUsed(battle, id)).length;
+  const remaining = book.filter(id => !battleSpellUsed(slot, id)).length;
+  const name = battle.heroTeam ? HEROES[slot.heroKind].name + ' ' : '';
   const toggle = '<button type="button" class="action hero-skill" data-action="toggle-spells" aria-expanded="' + spellPicker
-    + '" aria-controls="battle-spell-menu">마법 ' + remaining + ' / ' + book.length + '</button>';
+    + '" aria-controls="battle-spell-menu">' + name + '마법 ' + remaining + ' / ' + book.length + '</button>';
   const menu = '<section id="battle-spell-menu" class="battle-spell-menu" aria-label="전투 마법"' + (spellPicker ? '' : ' hidden') + '>'
     + book.map(id => {
       const spell = SPELLS[id];
-      const { hint } = game.heroSpellStatus(battle, id);
+      const { hint } = game.heroSpellStatus(battle, id, index);
       return '<article><span class="spell-mark" data-spell="' + id + '" aria-hidden="true">' + spell.icon + '</span>'
         + '<div><strong>' + spell.name + '</strong><small id="spell-note-' + id + '">'
         + (hint || (battle.mode === 'defense' ? spell.defense : spell.raid)) + '</small></div>'
-        + '<button type="button" class="action quiet" data-action="cast-spell" data-value="' + id + '" aria-label="' + spell.name
+        + '<button type="button" class="action quiet" data-action="cast-spell" data-value="' + index + ':' + id + '" aria-label="' + name + spell.name
         + ' 사용" aria-describedby="spell-note-' + id + '"' + (hint ? ' disabled' : '') + '>사용</button></article>';
     }).join('') + '</section>';
   return { toggle, menu };
+}
+
+function signatureControl(battle, index = 0) {
+  const slot = battleHeroSlots(battle)[index];
+  const skill = HERO_SKILLS[slot?.signature];
+  if (!skill || battle.outcome) return '';
+  const { hint } = game.heroSignatureStatus(battle, index);
+  const hintId = 'battle-signature-hint-' + index;
+  const label = (battle.heroTeam ? HEROES[slot.heroKind].name + ' ' : '') + skill.name;
+  return '<div class="signature-control"><button type="button" class="action signature-action" data-action="cast-signature" data-value="'
+    + index + ':' + slot.signature + '" aria-label="' + label + '"' + (hint ? ' disabled aria-describedby="' + hintId + '"' : '') + '>'
+    + '<span aria-hidden="true">' + skill.icon + '</span> ' + skill.name
+    + (battle.heroTeam ? '' : ' <span class="signature-level" aria-hidden="true">Lv. ' + slot.heroLevel + '</span>')
+    + '</button>' + (hint ? '<small id="' + hintId + '">' + hint + '</small>' : '') + '</div>';
+}
+
+function battleTeamControls(battle) {
+  return '<div class="battle-hero-team" role="group" aria-label="출전팀 영웅">' + battle.heroTeam.map((slot, index) => {
+    const hero = HEROES[slot.heroKind];
+    const status = !slot.hero ? (selectedUnit === 'hero:' + index ? '배치 위치 선택' : '배치 대기')
+      : slot.hero.hp > 0 ? '체력 ' + n(slot.hero.hp) : '쓰러짐';
+    return '<div class="battle-hero-card"><button type="button" class="battle-hero-pick" data-action="select-battle-hero" data-value="'
+      + index + '" aria-pressed="' + (selectedCaster === index) + '" aria-label="영웅 ' + hero.name + ' 선택">'
+      + '<img src="' + art(hero.art) + '" data-hero-palette="' + (hero.palette ?? '') + '" alt="">'
+      + '<span><strong>' + hero.name + '</strong><small>' + status + '</small></span></button>'
+      + signatureControl(battle, index) + '</div>';
+  }).join('') + '</div>';
 }
 
 function renderCommands() {
@@ -612,6 +680,14 @@ function renderCommands() {
       + action('기록으로', 'defense-replay-close', '', 'quiet') + '</div></div>');
     return;
   }
+  if (visiting?.revenge) {
+    const ready = game.canStartRaid(state);
+    paint(container, '<div class="revenge-commands">' + action('방어 기록으로', 'leave-visit', '', 'quiet')
+      + action(onlineBusy ? '준비 중' : '복수 공격 시작', 'revenge-start', '', 'primary', onlineBusy || !ready, ready ? '' : 'revenge-ready')
+      + (ready ? '' : '<small id="revenge-ready">탐험 친구를 훈련하거나 영웅을 영입해 주세요.</small>')
+      + (onlineError ? '<small role="alert">' + safeText(onlineError) + '</small>' : '') + '</div>');
+    return;
+  }
   if (visiting) {
     paint(container, command('open-visits', '다른 마을', '⌂', '마을 구경')
       + command('leave-visit', '내 마을로', '↶', '구경 끝내기', 'expedition'));
@@ -619,10 +695,11 @@ function renderCommands() {
   }
   if (state.battle) {
     const battle = state.battle;
-    const spells = spellControls(battle);
+    const spells = spellControls(battle, battle.heroTeam ? selectedCaster : 0);
+    const signature = battle.heroTeam ? '' : signatureControl(battle);
     if (battle.mode === 'defense') {
       paint(container, '<div class="deployment"><div class="deployment-label">공격 대열 ' + battle.waveIndex + ' / ' + DEFENSE_DRILL.waves.length
-        + '</div>' + spells.toggle + action('훈련 종료', 'retreat-menu', '', 'quiet') + spells.menu + '</div>');
+        + '</div>' + signature + spells.toggle + action('훈련 종료', 'retreat-menu', '', 'quiet') + spells.menu + '</div>');
       return;
     }
     const troops = game.battleTroops(state);
@@ -632,12 +709,12 @@ function renderCommands() {
       raidSlot(kind, unit.name, unit.art, (troops[kind] ?? 0) + '명', troops[kind] > 0)).join('');
     const heroDefinition = HEROES[battle.heroKind ?? DEFAULT_HERO];
     const hero = battle.heroLevel
-      ? raidSlot('hero', '영웅 ' + heroDefinition.name, heroDefinition.art, 'Lv. ' + battle.heroLevel, game.canDeployHero(battle)) : '';
+      ? raidSlot('hero', '영웅 ' + heroDefinition.name, heroDefinition.art, 'Lv. ' + battle.heroLevel, game.canDeployHero(battle), heroDefinition.palette) : '';
     paint(container, '<div class="deployment raid-deployment"><div class="deployment-units" aria-label="탐험 친구 배치" role="group">'
-      + units + hero + '</div><div class="deployment-actions">' + spells.toggle
+      + units + hero + '</div><div class="deployment-actions">' + signature + spells.toggle
       + (practice ? action('다시 연습', 'practice-repeat', '', 'quiet') + action('연습 종료', 'return', '', 'quiet')
         : action('철수', 'retreat-menu', '', 'quiet retreat'))
-      + '</div>' + spells.menu + '</div>');
+      + '</div>' + (battle.heroTeam ? battleTeamControls(battle) : '') + spells.menu + '</div>');
     return;
   }
   const ready = game.troopCount(state) + ' / ' + game.troopLimit(state) + '명';
@@ -666,15 +743,19 @@ function showModal(type, value) {
   if (type === 'fishing' || modal?.type === 'fishing') fishing.reset();
   if (type === 'football' || modal?.type === 'football') football.reset();
   modal = { type, value };
+  if (type === 'hero' || type === 'practice-setup') modal.heroBrowser = { job: '', query: '', owned: false, page: 0 };
   renderModal();
   if (!dialog.open) dialog.showModal();
   if (type !== 'result') $('dialog-close')?.focus();
 }
 
+const partyMenus = ['raids', 'medal-goals', 'treasure', 'multiplayer', 'weekend'];
+
 function closeModal() {
   closeArcadeImage();
   if (modal?.type === 'arcade') {
     dialog.querySelector('.earth-video video')?.pause();
+    dialog.querySelector('.earth-video-remote')?.removeAttribute('open');
     arcade.reset();
   }
   if (modal?.type === 'fishing') fishing.reset();
@@ -729,8 +810,8 @@ function trainingPanel(now) {
     + '<p>출전 가능 <strong>' + totalReady + '명</strong> · 훈련 예약 <strong>' + totalQueued + '명</strong> · 정원 ' + limit + '명</p>'
     + (current ? '<p><strong>지금 훈련 중</strong> ' + UNITS[current.kind].name + ' · ' + trainingClock(current.end) + ' 남음</p>'
       : '<p>예약한 훈련이 없어요.</p>') + '</section>'
-    + '<div class="hero-training-entry"><img src="' + art(hero.art) + '" alt=""><div><strong>영웅 모임터</strong><small>'
-    + (active ? '출전 영웅 · ' + hero.name : '루미 무료 영입 가능') + '</small></div>'
+    + '<div class="hero-training-entry"><img src="' + art(hero.art) + '" data-hero-palette="' + (hero.palette ?? '') + '" alt=""><div><strong>영웅 모임터</strong><small>'
+    + (active ? '출전팀 ' + heroParty(state).length + '명 · 대장 ' + hero.name : '루미 무료 영입 가능') + '</small></div>'
     + action('영웅 키우기', 'open-hero', '', 'hero-entry') + '</div>'
     + list(UNITS).map(([kind, unit]) => {
       const queued = queuedByKind.get(kind);
@@ -786,7 +867,9 @@ function raidBrowser(filter) {
       + '</section>' : '';
   return expeditionModes('raids', guestOnly) + '<div class="raid-browser"><div class="raid-overview"><strong>공략 ' + cleared + ' / ' + RAIDS.length + '곳'
     + ' · 도전 별 ' + stars + ' / ' + RAIDS.length * 3 + '개</strong><p>원정 중에는 상대 마을에서 수비병이 나와요. 첫 승리로 별 하나를 얻고 재도전해 더 많은 별을 모아 보세요.</p>'
-    + '</div><nav class="raid-filters" aria-label="원정 권역">'
+    + '</div>' + renderQuakeCaveCard(state.adventure?.quakeQuest, {
+      action, hasArcade: state.buildings.some(item => item.kind === 'arcade' && item.level > 0),
+    }) + '<nav class="raid-filters" aria-label="원정 권역">'
     + filters + '</nav>' + zones + drill + '</div>';
 }
 
@@ -843,7 +926,7 @@ function renderModal() {
     body = renderFootball(action);
     footer = action('건물 위치 옮기기', 'move-facility', value, 'quiet');
   } else if (type === 'arcade') {
-    const panel = arcade.render();
+    const panel = arcade.render(state);
     ({ title, label, body, footer } = panel);
     if (panel.library) footer = action('건물 위치 옮기기', 'move-arcade', value, 'quiet');
   } else if (type === 'shelter' || type === 'practice-setup') {
@@ -851,7 +934,7 @@ function renderModal() {
     const kind = shelter ? 'shelter' : 'practice-yard';
     title = BUILDINGS[kind].name;
     label = '내 마을';
-    body = shelter ? renderShelter(state, value, { art, action, safeText, selectedTrick: modal.trick }) : renderPractice(value, { art, action });
+    body = shelter ? renderShelter(state, value, { art, action, safeText, selectedTrick: modal.trick }) : renderPractice(value, { action });
     const building = state.buildings.find(item => item.kind === kind);
     footer = action('건물 위치 옮기기', 'move-facility', building.id, 'quiet');
   } else if (type === 'account-login' || type === 'account-register') {
@@ -937,10 +1020,16 @@ function renderModal() {
   } else if (type === 'hero') {
     title = '영웅 키우기'; label = '친구 모임터';
     body = renderHeroPanel(state, value ?? activeHeroId(state) ?? DEFAULT_HERO, { art, action, amounts, n });
-    footer = action('탐험 친구 훈련', 'open-train', '', 'quiet');
+    footer = modal.partyMenu ? action('전투 준비로 돌아가기', 'return-party-menu', '', 'quiet') : action('탐험 친구 훈련', 'open-train', '', 'quiet');
   } else if (type === 'raids') {
     title = '원정 지역'; label = '햇살 군도';
     body = raidBrowser(value ?? nextRaid()?.zone ?? RAIDS.at(-1).zone);
+  } else if (type === 'quake-cave') {
+    title = '숨은 동굴'; label = '섬 원정';
+    body = renderQuakeCave(state.adventure?.quakeQuest, {
+      action, amounts, missed: modal.caveMissed, fits: game.quakeChestFits(state),
+    });
+    footer = action('원정 지역으로 돌아가기', 'quake-cave-map', '', 'quiet');
   } else if (type === 'medal-goals') {
     const raid = raidSite(value);
     const medals = raidMedals(state, value);
@@ -987,7 +1076,7 @@ function renderModal() {
   } else if (type === 'retreat') {
     const defending = state.battle.mode === 'defense';
     const mode = state.battle.mode;
-    title = defending ? '방어 훈련 종료' : mode === 'multiplayer' ? '마을 대전 철수' : mode === 'weekend' ? '습격 철수' : '원정 철수';
+    title = defending ? '방어 훈련 종료' : mode === 'multiplayer' ? state.battle.site.region + ' 철수' : mode === 'weekend' ? '습격 철수' : '원정 철수';
     label = defending ? '방어' : '전투';
     body = '<p class="dialog-context">'
       + (defending ? '훈련을 끝내고 내 마을로 돌아갈까요?' : '전투를 끝내고 내 마을로 돌아갑니다. 이미 배치한 탐험 친구는 대기 명단에서 빠져요.') + '</p>';
@@ -999,7 +1088,8 @@ function renderModal() {
     const online = isOnlineBattle(battle);
     const practice = battle.mode === 'practice';
     const treasure = battle.raidId === TREASURE_RAID.id;
-    if (online) title = won ? (battle.mode === 'weekend' ? '습격지 공략 성공' : '마을 대전 승리') : '온라인 전투 종료';
+    if (online) title = won ? (battle.mode === 'weekend' ? '습격지 공략 성공'
+      : battle.site.region === '복수 대전' ? '복수 대전 승리' : '마을 대전 승리') : '온라인 전투 종료';
     else if (practice) title = won ? '연습 목표 달성!' : '마법 연습 종료';
     else if (defending) title = won ? '방어 성공' : battle.outcome === 'retreat' ? '훈련 종료' : '연습 종료';
     else title = won ? (treasure ? '보물을 찾았어요!' : '원정 승리') : battle.outcome === 'retreat' ? '원정 철수' : '다음에 다시 도전!';
@@ -1009,12 +1099,13 @@ function renderModal() {
         : online ? (battle.mode === 'weekend' ? '결과를 저장하면 클랜이 이번 공격을 이어받아요.' : '전투 결과를 서버에 저장해요.')
         : won ? (defending ? '햇살 마을을 지켰어요!' : treasure ? '무지개 바람개비를 마을 길가에 놓았어요.' : '상대의 깃발을 얻었어요!') : '내 마을로 돌아갑니다.') + '</p>'
       + (Object.keys(battle.loot).length ? '<div class="loot">' + amounts(battle.loot) + '</div>' : '');
-    if (battle.heroXp) {
-      const id = battle.heroKind ?? DEFAULT_HERO;
+    for (const slot of battleHeroSlots(battle)) {
+      if (!slot.heroXp) continue;
+      const id = slot.heroKind ?? DEFAULT_HERO;
       const hero = HEROES[id];
       const level = heroProgress(heroRecord(state, id), id).level;
-      body += '<p class="hero-result"><img src="' + art(hero.art) + '" alt=""><strong>' + hero.name + ' 경험치 +' + battle.heroXp
-        + (level > battle.heroLevel ? ' · Lv. ' + battle.heroLevel + ' → Lv. ' + level : '') + '</strong></p>';
+      body += '<p class="hero-result"><img src="' + art(hero.art) + '" data-hero-palette="' + (hero.palette ?? '') + '" alt=""><strong>' + hero.name + ' 경험치 +' + slot.heroXp
+        + (level > slot.heroLevel ? ' · Lv. ' + slot.heroLevel + ' → Lv. ' + level : '') + '</strong></p>';
     }
     if (online) {
       if (onlineError) body += '<p class="account-error" role="alert">' + safeText(onlineError) + '</p>';
@@ -1047,6 +1138,13 @@ function renderModal() {
       + '<li>원정 지역 메뉴의 방어 훈련에서 내 마을의 방어 시설을 시험할 수 있습니다.</li>'
       + '<li>건설, 생산, 훈련은 게임을 닫아도 진행됩니다. 한 기기의 같은 브라우저에서 진행 상황을 이어갈 수 있습니다.</li></ol>';
   }
+  if (partyMenus.includes(type)) {
+    const party = heroParty(state);
+    body = '<div class="hero-lineup expedition-lineup"><div><strong>출전팀</strong><small>'
+      + (party.length ? party.map(id => HEROES[id].name).join(' · ') : '영입한 영웅을 편성할 수 있어요.')
+      + '</small></div>' + action('영웅 편성 ' + party.length + ' / ' + HERO_PARTY_LIMIT, 'open-hero', '', 'quiet', onlineBusy)
+      + '</div>' + body;
+  }
   if (activityReward && (type === 'fishing' || type === 'arcade')) body += '<p class="activity-reward" role="status">' + activityReward + '</p>';
   const focusedAction = document.activeElement?.dataset.action;
   const timingActionFocused = type === 'fishing' ? focusedAction?.startsWith('fish-')
@@ -1056,6 +1154,7 @@ function renderModal() {
     + '</div><div class="dialog-body">' + body + '</div>' + (footer ? '<div class="dialog-footer">' + footer + '</div>' : ''));
   if (type === 'arcade') arcade.refreshEarth(dialog);
   if (type === 'train') refreshTrainingClocks(Date.now());
+  if (modal.heroBrowser) refreshHeroChooser();
   if (type === 'football') football.setup(dialog);
   trackReactionScene(type === 'arcade' ? dialog.querySelector('[data-reaction-scene]') : null);
   if (timingActionFocused && !dialog.contains(document.activeElement)) {
@@ -1065,25 +1164,27 @@ function renderModal() {
   if (type === 'account') $('account-profile').textContent = account.account?.username || '';
 }
 
-function impact(from, to, color) {
+function refreshHeroChooser() {
+  const browser = modal.heroBrowser;
+  const search = $('hero-search');
+  if (!search.dataset.initialized) {
+    search.value = browser.query;
+    $('hero-job').value = browser.job;
+    if ($('hero-owned')) $('hero-owned').checked = browser.owned;
+    search.dataset.initialized = 'true';
+  }
+  const practice = modal.type === 'practice-setup';
+  paint($('hero-options'), renderHeroOptions(state, practice ? modal.value.heroes[modal.value.slot] : modal.value, browser, { action, art, practice }));
+}
+
+function impact(from, to) {
   if (motionPreference.matches) return;
   const battle = defenseReplay?.player.state.battle ?? state.battle;
-  const hero = from === battle.hero;
-  const kind = hero ? battle.heroKind ?? DEFAULT_HERO : from.kind;
-  const layer = $('effects');
-  if (hero || Object.hasOwn(UNITS, kind)) {
-    const fighter = $((hero ? 'hero-combatant' : battle.garrison?.units.includes(from) ? 'garrison-unit' : 'troop') + from.id);
-    if (playBattleAttack(kind, from, to, fighter?.querySelector('img'), layer, position)) return;
-  }
-  const start = position(from.x, from.y);
-  const end = position(to.x, to.y);
-  const particle = document.createElement('i');
-  particle.className = 'projectile ' + color;
-  particle.textContent = '✦';
-  particle.style.cssText = 'left:' + start.left + '%;top:' + start.top + '%;--dx:'
-    + (end.left - start.left) + 'cqw;--dy:' + (end.top - start.top) * 2 / 3 + 'cqw;';
-  layer.append(particle);
-  particle.addEventListener('animationend', () => particle.remove(), { once: true });
+  const slot = battleHeroSlots(battle).find(entry => entry.hero === from);
+  const kind = slot ? slot.heroKind ?? DEFAULT_HERO : from.kind;
+  const type = slot ? 'hero-combatant' : battle.garrison?.units.includes(from) ? 'garrison-unit'
+    : Object.hasOwn(UNITS, kind) ? 'troop' : battle.mode === 'defense' || defenseReplay ? 'friendly' : 'enemy';
+  playBattleAttack(kind, from, to, $(type + from.id)?.querySelector('img'), $('effects'), position);
 }
 
 function recordOnlineAction(command, ...values) {
@@ -1137,17 +1238,24 @@ function clearDefenseReplay() {
   $('effects').replaceChildren();
 }
 
-async function watchDefenseRecord(id) {
-  if (!account.account || defenseHistory.busy || state.battle) return;
+async function openDefenseRecord(id, purpose) {
+  if (!account.account || defenseHistory.busy || state.battle || visiting) return;
   const panel = modal;
   const request = defenseHistory;
-  request.busy = 'replay';
+  request.busy = purpose;
   request.error = '';
   renderModal();
   try {
-    const { summary, recording } = await account.defenseRecording(id);
+    const data = await (purpose === 'scout' ? account.revengeVillage(id) : account.defenseRecording(id));
     if (panel !== modal || state.battle || !account.account) return;
-    defenseReplay = { summary, recording, speed: 1 };
+    if (purpose === 'scout') {
+      onlineError = '';
+      showVisitedVillage({ ...data.village, region: '성 Lv. ' + data.village.keepLevel, revenge: { id, garrison: data.garrison } });
+      const commands = $('commands');
+      (commands.querySelector('[data-action="revenge-start"]:enabled') ?? commands.querySelector('[data-action="leave-visit"]'))?.focus();
+      return;
+    }
+    defenseReplay = { ...data, speed: 1 };
     resetDefenseReplay();
     closeModal();
     update();
@@ -1188,6 +1296,9 @@ function stepDefenseReplay(dt) {
       replay.player.advance(impact, (id, result) => {
         renderCombatants();
         showSpellEffect(id, result);
+      }, (job, result) => {
+        renderCombatants();
+        showSignatureEffect(job, result);
       });
       replay.accumulator -= ONLINE_STEP;
     }
@@ -1215,14 +1326,15 @@ function openExpeditionMode(type) {
   }
 }
 
-async function startOnline(mode, target) {
+async function startOnline(mode, destination) {
   if (state.battle || !account.account || onlineBusy || switchingAccount) return;
   save();
   switchingAccount = onlineBusy = true;
   onlineError = '';
-  renderModal();
+  if (modal) renderModal();
+  else renderCommands();
   try {
-    const progress = await account.startOnline(mode, target);
+    const progress = await account.startOnline(mode, destination);
     closeModal();
     replaceState(progress);
   } catch (error) {
@@ -1264,35 +1376,20 @@ async function finishOnline() {
   }
 }
 
-function addSpellEffect(layer, id, content, tile) {
-  const effect = document.createElement('span');
-  effect.className = 'spell-effect';
-  effect.dataset.spell = id;
-  effect.setAttribute('aria-hidden', 'true');
-  effect.innerHTML = content;
-  if (tile) effect.style.cssText = positionStyle(tile.x, tile.y);
-  layer.append(effect);
-  setTimeout(() => effect.remove(), 1150);
+function showSpellEffect(id, result) {
+  const battle = defenseReplay?.player.state.battle ?? state.battle;
+  const slot = battleHeroSlots(battle)[result.casterIndex];
+  playHeroSpell(id, slot.heroKind ?? DEFAULT_HERO, result, $('effects'), position, motionPreference.matches);
 }
 
-function showSpellEffect(id, { origin, hits }) {
-  if (id === 'lull') {
-    addSpellEffect($('effects'), id, '<i></i><i></i><i></i>', origin);
-  } else if (id === 'bloom') {
-    for (const { target } of hits) {
-      addSpellEffect($('effects'), id, '<i>✦</i><i>✦</i><i>✧</i>', target);
-    }
-  } else if (id === 'heal') {
-    for (const { target, hpChange } of hits) {
-      const battle = defenseReplay?.player.state.battle ?? state.battle;
-      const type = target === battle.hero ? 'hero-combatant' : battle.garrison?.units.includes(target)
-        ? 'garrison-unit' : target.maxHp === undefined ? 'troop' : 'friendly';
-      const sprite = $(type + target.id);
-      if (sprite) addSpellEffect(sprite, id, '<i></i><b>+' + hpChange + '</b>');
-    }
-  }
+function showSignatureEffect(job, result) {
+  const battle = defenseReplay?.player.state.battle ?? state.battle;
+  const slot = battleHeroSlots(battle)[result.casterIndex];
+  const hero = HEROES[slot.heroKind];
+  const sprite = $(battle.mode === 'defense' ? 'hero-defender1' : 'hero-combatant' + slot.hero?.id)?.querySelector('img');
+  const look = { source: art(hero.art), palette: hero.palette ?? '', sprite, facing: slot.hero?.facing ?? 1 };
+  playHeroSignature(job, result, look, $('effects'), position, motionPreference.matches);
 }
-
 function openVisitMenu() {
   const directory = { villages: [], status: 'loading' };
   visitDirectory = directory;
@@ -1319,13 +1416,7 @@ async function visitVillage(id) {
   try {
     const village = SAMPLE_VILLAGES.find(item => item.id === id) ?? await account.getVillage(id);
     if (visitingRequest !== request || modal?.type !== 'visits') return;
-    visiting = village;
-    selected = null;
-    placement = null;
-    $('effects').replaceChildren();
-    setZoom(1);
-    closeModal();
-    update();
+    showVisitedVillage(village);
   } catch (error) {
     if (visitingRequest === request) visitError = error.message;
   } finally {
@@ -1334,6 +1425,16 @@ async function visitVillage(id) {
       if (modal?.type === 'visits') renderModal();
     }
   }
+}
+
+function showVisitedVillage(village) {
+  visiting = village;
+  selected = null;
+  placement = null;
+  $('effects').replaceChildren();
+  setZoom(1);
+  closeModal();
+  update();
 }
 
 async function publishVillage(published) {
@@ -1356,7 +1457,7 @@ async function publishVillage(published) {
   }
 }
 
-const visitActions = new Set(['open-visits', 'visit', 'leave-visit', 'select', 'close', 'modal', 'account-open', 'logout', 'publish-village']);
+const visitActions = new Set(['open-visits', 'visit', 'leave-visit', 'select', 'close', 'modal', 'account-open', 'logout', 'publish-village', 'revenge-start']);
 
 function perform(name, value, tile) {
   if (defenseReplay) {
@@ -1380,18 +1481,31 @@ function perform(name, value, tile) {
     if (modal?.type !== 'arcade') return;
     activityReward = '';
     const previousHistory = name.startsWith('learn-history-') ? historyPosition(dialog) : null;
-    arcade.handle(name.slice(6), value);
+    const compareToModel = name === 'learn-earth-quake-cause' && dialog.querySelector('.earth-korea-compare');
+    arcade.handle(name.slice(6), value, state);
     renderModal();
     if (previousHistory) keepHistoryPosition(dialog, name, previousHistory);
     if (name === 'learn-open') dialog.querySelector('#history-compare-heading')?.focus({ preventScroll: true });
-    if (name === 'learn-open' && value === 'earth') dialog.querySelector('.earth-active-heading')?.focus({ preventScroll: true });
+    if ((name === 'learn-open' && value === 'earth') || name === 'learn-earth-quest') {
+      dialog.querySelector('.earth-active-heading')?.focus({ preventScroll: name !== 'learn-earth-quest' });
+    }
+    if (name === 'learn-earth-quest-answer') {
+      (state.adventure?.quakeQuest ? $('quake-quest-heading') : $('quake-quest-hint'))?.focus();
+    }
+    if (name === 'learn-recruit-quest-open') $('daily-quest-title')?.focus();
+    if (name === 'learn-recruit-quest-answer') ($('daily-quest-result') ?? $('daily-quest-hint'))?.focus();
+    if (name === 'learn-recruit-quest-study') dialog.querySelector('#math-heading, #history-event-heading, .earth-active-heading')?.focus();
     if ((name === 'learn-open' && value === 'biology') || ['learn-bio-study', 'learn-bio-quiz', 'learn-bio-retry', 'learn-bio-next'].includes(name)) {
       $('bio-heading')?.focus();
     }
     if (name === 'learn-bio-answer') $('bio-feedback')?.focus();
-    if (name === 'learn-earth-chapter' || name === 'learn-earth-step') {
+    if ((name === 'learn-open' && value === 'math') || name.startsWith('learn-math-')) {
+      $(name === 'learn-math-answer' ? 'math-feedback' : 'math-heading')?.focus();
+    }
+    if (name === 'learn-earth-chapter' || name === 'learn-earth-step' || name === 'learn-earth-quake-cause' || name === 'learn-earth-quake-view') {
       dialog.querySelector('[data-action="' + name + '"][aria-pressed="true"]')?.focus({ preventScroll: true });
     }
+    if (compareToModel) dialog.querySelector('[data-geology="quake"]')?.scrollIntoView({ block: 'nearest' });
     if (name === 'learn-answer') dialog.querySelector('.learn-answer:not(:disabled)')?.focus({ preventScroll: true });
     if (name === 'learn-elem-pick') dialog.querySelector('[data-action="learn-elem-next"]')?.focus({ preventScroll: true });
     if (name === 'learn-elem-lab-show') {
@@ -1439,12 +1553,16 @@ function perform(name, value, tile) {
     case 'open-visits': openVisitMenu(); return;
     case 'visit': void visitVillage(value); return;
     case 'publish-village': void publishVillage(value === 'on'); return;
-    case 'leave-visit':
+    case 'leave-visit': {
+      const wasScouting = Boolean(visiting?.revenge);
       visiting = null;
       selected = null;
       setZoom(1);
+      if (wasScouting) showModal('defense-history');
       update();
+      if (wasScouting) void loadDefenseHistory();
       return;
+    }
     case 'expand': {
       const previous = state.expansion ?? 0;
       game.expandVillage(state);
@@ -1456,23 +1574,74 @@ function perform(name, value, tile) {
       return;
     }
     case 'open-train': showModal('train'); return;
-    case 'open-hero':
-      if (!state.battle && !placement) showModal('hero', Object.hasOwn(HEROES, value) ? value : activeHeroId(state) ?? DEFAULT_HERO);
+    case 'open-recruit-quests': {
+      const building = state.buildings.find(item => item.kind === 'arcade' && item.level > 0);
+      if (modal?.type !== 'hero' || !building) return;
+      showModal('arcade', building.id);
+      $('recruit-quests-title')?.focus();
+      return;
+    }
+    case 'open-hero': {
+      if (state.battle || placement) return;
+      const menu = partyMenus.includes(modal?.type) ? { type: modal.type, value: modal.value } : null;
+      showModal('hero', Object.hasOwn(HEROES, value) ? value : activeHeroId(state) ?? DEFAULT_HERO);
+      if (menu) {
+        modal.partyMenu = menu;
+        renderModal();
+      }
+      return;
+    }
+    case 'return-party-menu':
+      if (modal?.type === 'hero' && modal.partyMenu) showModal(modal.partyMenu.type, modal.partyMenu.value);
       return;
     case 'hero-view':
       if (modal?.type === 'hero' && Object.hasOwn(HEROES, value)) {
         modal.value = value;
         renderModal();
+        $('hero-profile')?.focus({ preventScroll: true });
+        $('hero-profile')?.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    case 'hero-page':
+      if (modal?.heroBrowser) {
+        const browser = modal.heroBrowser;
+        const direction = Math.sign(Number(value) - browser.page);
+        browser.page = Math.max(0, Number(value));
+        refreshHeroChooser();
+        const buttons = [...$('hero-options').querySelectorAll('[data-action="hero-page"]:enabled')];
+        const button = buttons.find(item => Math.sign(Number(item.dataset.value) - browser.page) === direction);
+        (button ?? buttons.at(-1))?.focus({ preventScroll: true });
       }
       return;
     case 'hero-recruit':
       game.recruitHero(state, value);
       notify(HEROES[value].name + ' 영입 완료! 마을에서 만날 수 있어요.');
       break;
+    case 'hero-recruit-with-letters':
+      if (modal?.type !== 'hero') return;
+      game.recruitHero(state, value, true);
+      notify(HEROES[value].name + '를 추천서로 영입했어요!');
+      save(true);
+      update();
+      $('hero-profile')?.focus({ preventScroll: true });
+      return;
     case 'hero-choose':
       game.chooseHero(state, value);
-      notify('출전 영웅으로 ' + HEROES[value].name + '를 선택했어요.');
+      notify(HEROES[value].name + '를 출전팀 대장으로 선택했어요.');
       break;
+    case 'hero-support':
+      game.toggleHeroSupport(state, value);
+      notify(heroParty(state).includes(value) ? HEROES[value].name + '를 출전팀에 넣었어요.' : HEROES[value].name + '를 출전팀에서 뺐어요.');
+      break;
+    case 'select-battle-hero': {
+      const index = Number(value);
+      if (!state.battle?.heroTeam?.[index]) return;
+      selectedCaster = index;
+      if (game.canDeployHero(state.battle, index)) selectedUnit = 'hero:' + index;
+      else if (heroDeploymentSlot(selectedUnit) !== undefined) selectedUnit = null;
+      update();
+      return;
+    }
     case 'hero-practice': {
       const previous = heroProgress(heroRecord(state, value), value).level;
       const xp = game.practiceHero(state, value);
@@ -1486,24 +1655,76 @@ function perform(name, value, tile) {
       notify(SPELLS[spell].name + ' 마법을 배웠어요!');
       break;
     }
+    case 'hero-learn-signature':
+      game.learnHeroSignature(state, value);
+      notify(HERO_SKILLS[HEROES[value].job].name + ' 기술을 배웠어요!');
+      break;
     case 'toggle-spells':
       spellPicker = !spellPicker;
       renderCommands();
       return;
     case 'cast-spell': {
-      const cast = game.useHeroSpell(state, value);
-      recordOnlineAction('spell', value);
-      showSpellEffect(value, cast);
+      const [index, spell] = value.split(':');
+      const cast = game.useHeroSpell(state, spell, Number(index));
+      recordOnlineAction('spell', spell, Number(index));
+      showSpellEffect(spell, cast);
       if (state.battle.outcome) showModal('result');
-      notify(SPELLS[value].name + ' 마법을 사용했어요!');
+      notify(SPELLS[spell].name + ' 마법을 사용했어요!');
+      break;
+    }
+    case 'cast-signature': {
+      const [index, job] = value.split(':');
+      const cast = game.useHeroSignature(state, job, Number(index));
+      recordOnlineAction('signature', job, Number(index));
+      renderCombatants();
+      showSignatureEffect(job, cast);
+      if (state.battle.outcome) showModal('result');
+      notify(HERO_SKILLS[job].name + ' 기술을 사용했어요!');
       break;
     }
     case 'open-raids': showModal('raids'); return;
+    case 'quake-cave-quest': {
+      if (modal?.type !== 'raids') return;
+      const building = state.buildings.find(item => item.kind === 'arcade' && item.level > 0);
+      if (!building) return;
+      showModal('arcade', building.id);
+      arcade.handle('earth-quest');
+      renderModal();
+      dialog.querySelector('.earth-active-heading')?.focus();
+      return;
+    }
+    case 'quake-cave-map':
+      if (!['arcade', 'quake-cave'].includes(modal?.type) || !state.adventure?.quakeQuest) return;
+      showModal('raids');
+      $('quake-cave-card-title')?.focus();
+      return;
+    case 'quake-cave-open':
+      if (modal?.type !== 'raids' || state.battle || !state.adventure?.quakeQuest) return;
+      showModal('quake-cave');
+      $('quake-cave-start')?.focus();
+      return;
+    case 'quake-cave-entrance':
+      if (modal?.type !== 'quake-cave' || state.battle || state.adventure?.quakeQuest !== 'clue') return;
+      if (value === 'a') modal.caveMissed = true;
+      else if (game.openQuakeChest(state, value)) save(true);
+      else return;
+      renderModal();
+      $('quake-cave-result')?.focus();
+      return;
+    case 'quake-cave-claim':
+      if (modal?.type !== 'quake-cave' || !game.claimQuakeChest(state)) return;
+      save(true);
+      update();
+      $('quake-cave-result')?.focus();
+      return;
     case 'expedition-mode': openExpeditionMode(value); return;
     case 'online-refresh': void fetchOnline(); return;
     case 'online-opt-in': void fetchOnline('participation', { active: value === 'on' }); return;
     case 'online-clan-leave': void fetchOnline('clan-leave', {}); return;
-    case 'online-attack': void startOnline('multiplayer', value); return;
+    case 'online-attack': void startOnline('multiplayer', { target: value }); return;
+    case 'revenge-start':
+      if (visiting?.revenge && game.canStartRaid(state)) void startOnline('multiplayer', { revenge: visiting.revenge.id });
+      return;
     case 'online-weekend-start': void startOnline('weekend'); return;
     case 'online-finish': void finishOnline(); return;
     case 'festival-contribute': {
@@ -1533,7 +1754,10 @@ function perform(name, value, tile) {
       renderDetail();
       if (room === 'arcade' || room === 'football') showModal(room, building.id);
       else if (room === 'shelter') showModal(room, state.shelter?.active ?? 'rabbit');
-      else if (room === 'practice-setup') showModal(room, { field: 'targets', hero: activeHeroId(state) ?? DEFAULT_HERO });
+      else if (room === 'practice-setup') {
+        const heroes = heroParty(state);
+        showModal(room, { field: 'targets', heroes: heroes.length ? heroes : [DEFAULT_HERO], slot: 0 });
+      }
       return;
     }
     case 'move-arcade':
@@ -1588,10 +1812,25 @@ function perform(name, value, tile) {
       return;
     }
     case 'practice-field':
+    case 'practice-level':
+    case 'practice-slot':
+    case 'practice-drop':
     case 'practice-hero': {
       if (modal?.type !== 'practice-setup') return;
-      if (name === 'practice-field' && Object.hasOwn(PRACTICE_FIELDS, value)) modal.value.field = value;
-      if (name === 'practice-hero' && Object.hasOwn(HEROES, value)) modal.value.hero = value;
+      const options = modal.value;
+      const number = Number(value);
+      if (name === 'practice-field' && Object.hasOwn(PRACTICE_FIELDS, value)) options.field = value;
+      if (name === 'practice-level' && Number.isInteger(number) && number >= SIGNATURE_LEVEL && number <= HERO_GROWTH.maxLevel) options.level = number;
+      if (name === 'practice-slot' && Number.isInteger(number) && number >= 0 && number <= options.heroes.length && number < HERO_PARTY_LIMIT) options.slot = number;
+      if (name === 'practice-drop' && Number.isInteger(number) && number > 0 && number < options.heroes.length) {
+        options.heroes.splice(number, 1);
+        options.slot = Math.min(options.slot, options.heroes.length - 1);
+      }
+      if (name === 'practice-hero' && Object.hasOwn(HEROES, value)) {
+        const previous = options.heroes.indexOf(value);
+        if (previous >= 0) options.slot = previous;
+        else options.heroes[options.slot] = value;
+      }
       renderModal();
       return;
     }
@@ -1599,13 +1838,16 @@ function perform(name, value, tile) {
     case 'practice-repeat': {
       if (name === 'practice-start' && modal?.type !== 'practice-setup') return;
       if (name === 'practice-repeat' && state.battle?.mode !== 'practice') return;
-      const { field, hero } = name === 'practice-start' ? modal.value : { field: state.battle.raidId, hero: state.battle.heroKind };
-      game.beginPractice(state, field, hero);
+      const slots = battleHeroSlots(state.battle);
+      const { field, heroes, level } = name === 'practice-start' ? modal.value
+        : { field: state.battle.raidId, heroes: slots.map(slot => slot.heroKind), level: slots[0]?.heroLevel };
+      game.beginPractice(state, field, heroes, level);
       spellPicker = false;
       placement = null;
       $('combatants').replaceChildren();
       $('effects').replaceChildren();
-      selectedUnit = 'hero';
+      selectedUnit = state.battle.heroTeam ? 'hero:0' : 'hero';
+      selectedCaster = 0;
       closeModal();
       break;
     }
@@ -1622,7 +1864,10 @@ function perform(name, value, tile) {
       if (modal?.type === 'defense-history') void loadDefenseHistory();
       return;
     case 'watch-defense-record':
-      if (modal?.type === 'defense-history') void watchDefenseRecord(value);
+      if (modal?.type === 'defense-history') void openDefenseRecord(value, 'replay');
+      return;
+    case 'scout-revenge':
+      if (modal?.type === 'defense-history') void openDefenseRecord(value, 'scout');
       return;
     case 'open-defense-lineup':
       if (state.battle || visiting) return;
@@ -1715,12 +1960,14 @@ function perform(name, value, tile) {
       spellPicker = false;
       placement = null;
       $('combatants').replaceChildren();
-      selectedUnit = raidUnit();
+      selectedCaster = 0;
+      selectedUnit = state.battle.heroTeam ? 'hero:0' : raidUnit();
       closeModal();
       break;
     case 'defend':
       game.beginDefense(state);
       spellPicker = false;
+      selectedCaster = 0;
       placement = null;
       $('combatants').replaceChildren();
       closeModal();
@@ -1735,6 +1982,7 @@ function perform(name, value, tile) {
     case 'return':
       state.battle = null;
       $('combatants').replaceChildren();
+      $('effects').replaceChildren();
       closeModal();
       break;
     default: return;
@@ -1837,6 +2085,16 @@ const arcade = createArcade(art, mode => state.arcadeRecords?.[mode], (mode, tim
   recordDailyProgress(state, { [kind]: 1 });
   activityReward = adventureRewardText('quiz', recordAdventure(state, 'quiz'));
   save();
+}, () => {
+  const found = game.completeQuakeQuest(state);
+  if (!found) return;
+  activityReward = adventureRewardText('quiz', found.firstQuiz);
+  save(true);
+  renderResources();
+}, (quest, choice) => {
+  if (!recordRecruitLetter(state, quest.subject, quest.day, choice)) return;
+  activityReward = adventureRewardText('quiz', recordAdventure(state, 'quiz'));
+  save(true);
 });
 $('game').addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
@@ -1863,6 +2121,15 @@ $('game').addEventListener('click', event => {
 });
 
 dialog.addEventListener('input', event => {
+  if (modal?.heroBrowser && ['hero-search', 'hero-job', 'hero-owned'].includes(event.target.id) && !event.isComposing) {
+    const browser = modal.heroBrowser;
+    if (event.target.id === 'hero-search') browser.query = event.target.value;
+    else if (event.target.id === 'hero-job') browser.job = event.target.value;
+    else browser.owned = event.target.checked;
+    browser.page = 0;
+    refreshHeroChooser();
+    return;
+  }
   if (event.target.id === 'earth-moon-slider' && modal?.type === 'arcade' && writer && sessionReady && !switchingAccount) {
     arcade.setMoonTick(event.target.valueAsNumber, dialog);
   }

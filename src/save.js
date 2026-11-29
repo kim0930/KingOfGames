@@ -1,10 +1,13 @@
 import { BUILDINGS, DEFENSE_DRILL, MISSIONS, RAIDS, raidSite, RESOURCES, TREASURE_RAID, UNITS, VILLAGE_EXPANSIONS, villageBounds } from './data.js';
-import { isOnlineBattle } from './online-rules.js';
-import { ADVENTURE_ACTIVITIES, hasTreasureMap, MAX_ACTIVITY_COUNT } from './adventure.js';
+import { isOnlineBattle, ONLINE_SECONDS } from './online-rules.js';
+import { ADVENTURE_ACTIVITIES, adventureCount, hasTreasureMap, MAX_ACTIVITY_COUNT, RECRUIT_LETTERS_REQUIRED,
+  recruitLetterCount } from './adventure.js';
+import { RECRUIT_SUBJECTS } from './recruit-quests.js';
 import { MAX_PET_BOND, PET_CARE, PET_NAME_PATTERN, PRACTICE_FIELDS, PRACTICE_UNITS_PER_KIND, SHELTER_ANIMALS } from './facilities.js';
 import { MATH_MODES } from './arcade-rules.js';
 import { dailyMissionsFor } from './daily-missions.js';
-import { battleSpellBook, DEFAULT_HERO, HEROES, HERO_GROWTH, heroProgress, heroRecord, heroStats, SPELLS } from './hero.js';
+import { activeHeroId, battleSpellBook, DEFAULT_HERO, HEROES, HERO_GROWTH, HERO_PARTY_LIMIT, heroProgress, heroRecord, heroStats, SPELLS } from './hero.js';
+import { HERO_SKILLS, SIGNATURE_LEVEL, signatureStats } from './hero-skills.js';
 import { FISH } from './fishing-rules.js';
 import { WINTER_HELPERS, WINTER_ITEMS, WINTER_STAGES, winterForecast } from './winter-rules.js';
 import { GARRISON_TIMES, garrisonHp, garrisonLimit, MAX_GARRISON_UNITS } from './garrison.js';
@@ -12,8 +15,9 @@ import { GARRISON_TIMES, garrisonHp, garrisonLimit, MAX_GARRISON_UNITS } from '.
 const known = (catalog, value) => typeof value === 'string' && Object.hasOwn(catalog, value);
 const whole = (value, min = 0, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(value) && value >= min && value <= max;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
-const latestSpellEnd = Math.max(DEFENSE_DRILL.seconds, ...RAIDS.map(raid => raid.seconds))
-  + Math.max(...Object.values(SPELLS).map(spell => spell.duration ?? 0)) + 1;
+const latestSpellEnd = Math.max(DEFENSE_DRILL.seconds, ONLINE_SECONDS, ...RAIDS.map(raid => raid.seconds), ...Object.values(PRACTICE_FIELDS).map(field => field.seconds))
+  + Math.max(...Object.values(SPELLS).map(spell => spell.duration ?? 0),
+    ...Object.keys(HERO_SKILLS).map(job => signatureStats(job, HERO_GROWTH.maxLevel).duration ?? 0)) + 1;
 function point(item, expansion) {
   const { min, max } = villageBounds(expansion);
   return whole(item.x, min, max) && whole(item.y, min, max);
@@ -35,7 +39,9 @@ function validCombatant(item, maxHp) {
 }
 
 function validSpellTimers(item) {
-  return [item.shieldUntil, item.quietUntil].every(value => value === undefined || (finite(value) && value >= 0 && value <= latestSpellEnd));
+  return [item.shieldUntil, item.quietUntil, item.bulwarkUntil, item.rootUntil, item.inspiredUntil]
+    .every(value => value === undefined || (finite(value) && value >= 0 && value <= latestSpellEnd))
+    && (item.inspiredPercent === undefined || (item.inspiredUntil !== undefined && [30, 35, 40, 45].includes(item.inspiredPercent)));
 }
 
 function uniqueChoices(value, choices) {
@@ -48,41 +54,65 @@ function eligibleSpells(id, level) {
 
 function validHero(hero, id) {
   return hero && whole(hero.xp, 0, HERO_GROWTH.maxXp)
+    && (hero.signatureLearned === undefined || (hero.signatureLearned === true && heroProgress(hero, id).level >= SIGNATURE_LEVEL))
     && (hero.spells === undefined ? id === DEFAULT_HERO : uniqueChoices(hero.spells, eligibleSpells(id, heroProgress(hero, id).level)));
 }
 
 function validHeroRoster(state) {
   if (state.hero !== undefined && !validHero(state.hero, DEFAULT_HERO)) return false;
-  const { heroes, activeHero } = state;
+  const { heroes, activeHero, heroSupport } = state;
   if (heroes !== undefined && (!heroes || typeof heroes !== 'object' || Array.isArray(heroes)
     || !Object.entries(heroes).every(([id, hero]) => known(HEROES, id) && validHero(hero, id))
     || (state.hero && heroes[DEFAULT_HERO]))) return false;
-  return activeHero === undefined || (known(HEROES, activeHero) && Boolean(heroRecord(state, activeHero)));
+  if (activeHero !== undefined && (!known(HEROES, activeHero) || !heroRecord(state, activeHero))) return false;
+  const leader = activeHeroId(state);
+  return heroSupport === undefined || (Array.isArray(heroSupport) && heroSupport.length < HERO_PARTY_LIMIT
+    && new Set(heroSupport).size === heroSupport.length
+    && heroSupport.every(id => known(HEROES, id) && id !== leader && Boolean(heroRecord(state, id))));
 }
 
-function validBattleHero(battle, state) {
-  const { heroKind, heroLevel, hero: fighter, heroXp, heroSkillUsed, spellBook, spellsUsed } = battle;
+function hasSingleHeroFields(slot) {
+  return ['heroKind', 'heroLevel', 'hero', 'heroXp', 'heroSkillUsed', 'spellBook', 'spellsUsed', 'signature', 'signatureUsed', 'signatureGrowth']
+    .some(key => slot[key] !== undefined);
+}
+
+function validBattleHeroSlot(battle, state, slot, index) {
+  const { heroKind, heroLevel, hero: fighter, heroXp, heroSkillUsed, spellBook, spellsUsed, signature, signatureUsed, signatureGrowth } = slot;
   if (heroLevel === undefined) return battle.mode !== 'practice'
-    && [heroKind, fighter, heroXp, heroSkillUsed, spellBook, spellsUsed].every(field => field === undefined);
+    && !hasSingleHeroFields(slot);
   const id = heroKind ?? DEFAULT_HERO;
   if ((heroKind !== undefined && !known(HEROES, heroKind)) || !whole(heroLevel, 1, HERO_GROWTH.maxLevel)) return false;
   const defending = battle.mode === 'defense';
   if (fighter !== undefined && (defending || !battle.started || !fighter || !validCombatant(fighter, heroStats(heroLevel, id).hp))) return false;
+  if (battle.heroTeam && fighter && fighter.id !== index + 1) return false;
+  if (signatureGrowth !== undefined && (signatureGrowth !== true || signature === undefined)) return false;
+  if (signature === undefined ? signatureUsed !== undefined
+    : !heroKind || signature !== HEROES[id].job || heroLevel < SIGNATURE_LEVEL
+      || (signatureUsed !== undefined && (signatureUsed !== true || !battle.started || (!defending && !fighter)))) return false;
   if (battle.mode === 'practice') {
     const spells = eligibleSpells(id, heroLevel);
-    return heroKind !== undefined && heroLevel === HERO_GROWTH.maxLevel && heroXp === undefined && heroSkillUsed === undefined
+    return heroKind !== undefined && (signatureGrowth || heroLevel === HERO_GROWTH.maxLevel) && heroXp === undefined && heroSkillUsed === undefined
       && uniqueChoices(spellBook, spells) && spells.length === spellBook.length
       && (spellsUsed === undefined || (fighter && uniqueChoices(spellsUsed, spells)));
   }
   const hero = heroRecord(state, id);
-  if (!hero) return false;
+  if (!hero || (signature && hero.signatureLearned !== true)) return false;
   if (heroXp !== undefined && (battle.outcome !== 'win' || (!defending && !fighter) || !whole(heroXp, 0, 75) || heroXp > hero.xp)) return false;
   const legacy = heroKind === undefined;
   return heroLevel === heroProgress({ xp: hero.xp - (heroXp ?? 0) }, id).level
     && (legacy ? spellBook === undefined : uniqueChoices(spellBook, eligibleSpells(id, heroLevel)))
     && (heroSkillUsed === undefined || (legacy && heroSkillUsed === true && fighter && heroLevel >= 3))
-    && (spellsUsed === undefined || ((defending || fighter) && uniqueChoices(spellsUsed, battleSpellBook(battle))
+    && (spellsUsed === undefined || ((defending || fighter) && uniqueChoices(spellsUsed, battleSpellBook(slot))
       && !(heroSkillUsed && spellsUsed.includes('heal'))));
+}
+
+function validBattleHero(battle, state) {
+  const team = battle.heroTeam;
+  if (team === undefined) return validBattleHeroSlot(battle, state, battle, 0);
+  return battle.mode !== 'defense' && !hasSingleHeroFields(battle) && Array.isArray(team)
+    && whole(team.length, 2, HERO_PARTY_LIMIT) && new Set(team.map(slot => slot?.heroKind)).size === team.length
+    && team.every((slot, index) => slot && known(HEROES, slot.heroKind) && slot.heroLevel !== undefined
+      && validBattleHeroSlot(battle, state, slot, index));
 }
 
 function validDefensePositions(positions, buildings, expansion) {
@@ -182,6 +212,13 @@ function validAdventure(state) {
   const record = value => value && typeof value === 'object' && !Array.isArray(value);
   if (saved === undefined) return true;
   if (!record(saved) || (saved.treasureCleared !== undefined && (saved.treasureCleared !== true || !hasTreasureMap(state)))) return false;
+  if (saved.quakeQuest !== undefined && (!['clue', 'chest-open', 'claimed'].includes(saved.quakeQuest) || adventureCount(state, 'quiz') < 1)) return false;
+  const letters = saved.recruitLetters;
+  if (letters !== undefined && (!record(letters) || !record(letters.days)
+    || !whole(letters.earned, 1, Number.MAX_SAFE_INTEGER - 1) || !whole(letters.spent) || letters.spent % RECRUIT_LETTERS_REQUIRED !== 0
+    || !Object.keys(letters.days).length || Object.keys(letters.days).length > letters.earned
+    || !Object.entries(letters.days).every(([kind, day]) => (known(RECRUIT_SUBJECTS, kind) || kind === 'memory' || kind === 'patterns') && whole(day))
+    || recruitLetterCount(state) < 0)) return false;
   return (saved.activities === undefined || (record(saved.activities) && Object.entries(saved.activities)
     .every(([key, count]) => known(ADVENTURE_ACTIVITIES, key) && whole(count, 1, MAX_ACTIVITY_COUNT))))
     && (saved.medals === undefined || (record(saved.medals) && Object.entries(saved.medals)

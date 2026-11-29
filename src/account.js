@@ -181,9 +181,9 @@ export function createAccountSync({ status, changed, conflict }) {
     changed(current.account);
   }
 
-  async function startOnline(mode, target) {
+  async function startOnline(mode, destination) {
     await flush();
-    return use(await request('online/start', 'POST', { mode, target, revision: current.revision, rules: ONLINE_RULES_VERSION }), null);
+    return use(await request('online/start', 'POST', { ...destination, mode, revision: current.revision, rules: ONLINE_RULES_VERSION }), null);
   }
 
   async function finishOnline(id, ticks, actions) {
@@ -198,6 +198,7 @@ export function createAccountSync({ status, changed, conflict }) {
     onlineCommand: (command, body) => request('online/' + command, 'POST', body),
     defenseHistory: async () => (await request('defense-history')).records,
     defenseRecording: id => request('defense-history/' + encodeURIComponent(id)),
+    revengeVillage: id => request('defense-history/' + encodeURIComponent(id) + '/revenge'),
     listVillages: async () => (await request('villages')).villages,
     getVillage: async id => (await request('villages/' + encodeURIComponent(id))).village,
   };

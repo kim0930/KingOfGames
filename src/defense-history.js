@@ -16,15 +16,19 @@ export function renderDefenseHistory(history, signedIn, { action, n, safeText })
   }
   const { records, busy, error } = history;
   const feedback = error ? '<p class="account-error" role="alert">' + safeText(error) + '</p>' : '';
-  const loading = busy ? '<p class="dialog-context" role="status">' + (busy === 'list' ? '기록을 불러오는 중이에요.' : '전투를 불러오는 중이에요.') + '</p>' : '';
+  const loading = busy ? '<p class="dialog-context" role="status">' + (busy === 'list' ? '기록을 불러오는 중이에요.'
+    : busy === 'scout' ? '상대 마을을 불러오는 중이에요.' : '전투를 불러오는 중이에요.') + '</p>' : '';
   const entries = records?.map(record => {
-    const { id, attacker, at, outcome, damage, destroyed, buildings, keepHp, keepMaxHp } = record;
+    const { id, attacker, at, outcome, damage, destroyed, buildings, keepHp, keepMaxHp, revengeBlock } = record;
+    const hintId = revengeBlock ? 'revenge-hint-' + id : '';
     return '<li class="defense-record"><div class="defense-record-head"><div><time datetime="' + new Date(at).toISOString() + '">'
       + koreanDate.format(at) + '</time><h3>' + safeText(attacker) + '</h3></div><span class="defense-result" data-result="' + outcome + '">'
       + defenseResult(outcome) + '</span></div><dl><div><dt>성의 힘</dt><dd>' + n(keepHp) + ' / ' + n(keepMaxHp)
       + '</dd></div><div><dt>파괴된 건물</dt><dd>' + n(destroyed) + ' / ' + n(buildings)
       + '</dd></div><div><dt>받은 피해</dt><dd>' + n(damage) + '</dd></div></dl>'
-      + action('전투 다시 보기', 'watch-defense-record', id, 'quiet', Boolean(busy)) + '</li>';
+      + '<div class="defense-record-actions">' + action('전투 다시 보기', 'watch-defense-record', id, 'quiet', Boolean(busy))
+      + action('복수하러 가기', 'scout-revenge', id, 'primary', Boolean(revengeBlock || busy), hintId) + '</div>'
+      + (revengeBlock ? '<small id="' + hintId + '">' + safeText(revengeBlock) + '</small>' : '') + '</li>';
   }).join('');
   return {
     body: '<p class="dialog-context">최근 마을 대전 방어 기록을 최대 20개까지 볼 수 있어요.</p>'

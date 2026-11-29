@@ -2,11 +2,12 @@ import { BUILDINGS, DEFENSE_DRILL, GRID_SIZE, MISSIONS, raidSite, TREASURE_RAID,
 import { isOnlineBattle, ONLINE_SECONDS } from './online-rules.js';
 import { MATH_MODES } from './arcade-rules.js';
 import { dailyMissionList, recordDailyProgress } from './daily-missions.js';
-import { attemptMedals, hasTreasureMap, raidMedals, recordAdventure } from './adventure.js';
+import { attemptMedals, hasTreasureMap, QUAKE_QUEST, raidMedals, recordAdventure, RECRUIT_LETTERS_REQUIRED, recruitLetterCount } from './adventure.js';
 import { garrisonDamage, garrisonHp, garrisonLimit, raidGarrison, villageGarrison } from './garrison.js';
 import { MAX_PET_BOND, PET_CARE, PET_NAME_PATTERN, petDay, petTrick, PRACTICE_FIELDS, PRACTICE_UNITS_PER_KIND, SHELTER_ANIMALS } from './facilities.js';
-import { activeHeroId, awardHeroXp, battleSpellBook, battleSpellUsed, DEFAULT_HERO, HEROES, HERO_GROWTH, heroProgress,
-  heroRecord, heroStats, learnedSpells, SPELLS, spellCost } from './hero.js';
+import { activeHeroId, awardHeroXp, battleHeroSlots, battleSpellBook, battleSpellUsed, DEFAULT_HERO, HEROES, HERO_GROWTH,
+  HERO_PARTY_LIMIT, heroDeploymentSlot, heroParty, heroProgress, heroRecord, heroStats, learnedSpells, SPELLS, spellCost } from './hero.js';
+import { HERO_SKILLS, SIGNATURE_LEVEL, signatureStats } from './hero-skills.js';
 import { WINTER_HELPERS, WINTER_ITEMS, winterCost, winterForecast } from './winter-rules.js';
 
 const minute = 60_000;
@@ -105,6 +106,31 @@ export function reward(state, amounts) {
     state.resources[resource] += added;
     return [resource, added];
   }));
+}
+
+export function completeQuakeQuest(state) {
+  if (state.battle || state.adventure?.quakeQuest) return null;
+  const firstQuiz = recordAdventure(state, 'quiz');
+  state.adventure.quakeQuest = 'clue';
+  reward(state, QUAKE_QUEST.reward);
+  return { firstQuiz };
+}
+
+export function openQuakeChest(state, entrance) {
+  if (state.battle || state.adventure?.quakeQuest !== 'clue' || entrance !== 'b') return false;
+  state.adventure.quakeQuest = 'chest-open';
+  return true;
+}
+
+export function quakeChestFits(state) {
+  return Object.entries(QUAKE_QUEST.chest).every(([resource, amount]) => capacity(state, resource) - state.resources[resource] >= amount);
+}
+
+export function claimQuakeChest(state) {
+  if (state.battle || state.adventure?.quakeQuest !== 'chest-open' || !quakeChestFits(state)) return false;
+  reward(state, QUAKE_QUEST.chest);
+  state.adventure.quakeQuest = 'claimed';
+  return true;
 }
 
 export function canAfford(state, cost) {
@@ -416,17 +442,41 @@ export function claimDailyMission(state, key, now = Date.now()) {
   return reward(state, mission.reward);
 }
 
-export function recruitHero(state, id = DEFAULT_HERO) {
+export function heroRecruitCost(id, useLetters = false) {
+  const cost = HEROES[id].cost;
+  return useLetters ? Object.fromEntries(Object.entries(cost).map(([resource, amount]) => [resource, Math.ceil(amount / 2)])) : cost;
+}
+
+export function recruitHero(state, id = DEFAULT_HERO, useLetters = false) {
   requireRule(!state.battle && Object.hasOwn(HEROES, id) && !heroRecord(state, id), '마을에서 아직 영입하지 않은 영웅을 골라 주세요.');
+  if (useLetters) {
+    requireRule(Object.keys(HEROES[id].cost).length > 0, '이 영웅은 무료로 영입할 수 있어요.');
+    requireRule(recruitLetterCount(state) >= RECRUIT_LETTERS_REQUIRED, '영입 추천서가 ' + RECRUIT_LETTERS_REQUIRED + '장 필요해요.');
+  }
   const previous = activeHeroId(state);
-  pay(state, HEROES[id].cost);
+  pay(state, heroRecruitCost(id, useLetters));
+  if (useLetters) state.adventure.recruitLetters.spent += RECRUIT_LETTERS_REQUIRED;
   (state.heroes ??= {})[id] = { xp: 0, spells: [] };
   state.activeHero = previous ?? id;
 }
 
 export function chooseHero(state, id) {
   requireRule(!state.battle && Object.hasOwn(HEROES, id) && heroRecord(state, id), '마을에서 영입한 영웅을 골라 주세요.');
+  const supportIndex = state.heroSupport?.indexOf(id) ?? -1;
+  if (supportIndex >= 0) state.heroSupport[supportIndex] = activeHeroId(state);
   state.activeHero = id;
+}
+
+export function toggleHeroSupport(state, id) {
+  requireRule(!state.battle && Object.hasOwn(HEROES, id) && heroRecord(state, id), '마을에서 영입한 영웅을 골라 주세요.');
+  requireRule(id !== activeHeroId(state), '대장은 팀에 함께 출전해요.');
+  const support = state.heroSupport ?? [];
+  if (support.includes(id)) {
+    state.heroSupport = support.filter(hero => hero !== id);
+    return;
+  }
+  requireRule(support.length < HERO_PARTY_LIMIT - 1, '출전팀이 가득 찼어요. 동료를 한 명 빼고 넣어 주세요.');
+  state.heroSupport = [...support, id];
 }
 
 export function practiceHero(state, id = DEFAULT_HERO) {
@@ -447,12 +497,22 @@ export function learnHeroSpell(state, id, spell) {
   hero.spells = [...known, spell];
 }
 
+export function learnHeroSignature(state, id) {
+  const hero = Object.hasOwn(HEROES, id) && heroRecord(state, id);
+  requireRule(!state.battle && hero, '영웅을 영입한 뒤 고유 기술을 배워요.');
+  requireRule(!hero.signatureLearned, '이미 배운 고유 기술이에요.');
+  requireRule(heroProgress(hero, id).level >= SIGNATURE_LEVEL, '영웅 레벨을 ' + SIGNATURE_LEVEL + '까지 올려 주세요.');
+  hero.signatureLearned = true;
+}
+
 export function canStartRaid(state) {
   return Boolean(troopCount(state) || activeHeroId(state));
 }
 
-export function canDeployHero(battle) {
-  return Boolean(battle?.heroLevel && battle.mode !== 'defense' && !battle.hero && !battle.outcome);
+export function canDeployHero(battle, index) {
+  if (!battle || battle.mode === 'defense' || battle.outcome) return false;
+  const slots = battleHeroSlots(battle);
+  return index === undefined ? slots.some(slot => !slot.hero) : Boolean(slots[index] && !slots[index].hero);
 }
 
 export function raidRequirements(state, raid) {
@@ -460,24 +520,40 @@ export function raidRequirements(state, raid) {
   return (raid.requires ?? []).filter(id => !state.victories.includes(id));
 }
 
-function attendingHero(state) {
-  const heroKind = activeHeroId(state);
+function attendingHero(state, heroKind = activeHeroId(state)) {
   if (!heroKind) return {};
   const hero = heroRecord(state, heroKind);
-  return { heroKind, heroLevel: heroProgress(hero, heroKind).level, spellBook: [...learnedSpells(hero, heroKind)] };
+  return { heroKind, heroLevel: heroProgress(hero, heroKind).level, spellBook: [...learnedSpells(hero, heroKind)],
+    ...(hero.signatureLearned ? { signature: HEROES[heroKind].job, signatureGrowth: true } : {}) };
+}
+
+function heroBattleRoster(slots) {
+  return slots.length > 1 ? { heroTeam: slots } : slots[0];
+}
+
+function attendingParty(state) {
+  return heroBattleRoster(heroParty(state).map(id => attendingHero(state, id)));
 }
 
 function trainingTargets(site) {
   return site.buildings.map(([kind, x, y, hp], index) => ({ id: index + 1, kind, x, y, hp, maxHp: hp, cooldown: .55 }));
 }
 
-export function beginPractice(state, field, heroKind) {
+export function beginPractice(state, field, heroSelection, heroLevel = HERO_GROWTH.maxLevel) {
   requireRule(facilityReady(state, 'practice-yard') && (!state.battle || state.battle.mode === 'practice'), '마법 연습장을 먼저 지어 주세요.');
-  requireRule(Object.hasOwn(PRACTICE_FIELDS, field) && Object.hasOwn(HEROES, heroKind), '연습 장소와 영웅을 골라 주세요.');
+  const heroes = Array.isArray(heroSelection) ? heroSelection : [heroSelection];
+  requireRule(Object.hasOwn(PRACTICE_FIELDS, field) && heroes.length >= 1 && heroes.length <= HERO_PARTY_LIMIT
+    && new Set(heroes).size === heroes.length && heroes.every(id => Object.hasOwn(HEROES, id)), '연습 장소와 서로 다른 영웅을 골라 주세요.');
+  requireRule(Number.isInteger(heroLevel) && heroLevel >= SIGNATURE_LEVEL && heroLevel <= HERO_GROWTH.maxLevel, '연습할 영웅 레벨을 골라 주세요.');
   const site = PRACTICE_FIELDS[field];
+  const slots = heroes.map(heroKind => {
+    const hero = HEROES[heroKind];
+    return { heroKind, heroLevel, spellBook: Object.keys(hero.spells).filter(spell => hero.spells[spell] <= heroLevel),
+      signature: hero.job, signatureGrowth: true };
+  });
   state.battle = {
     mode: 'practice', raidId: field, remaining: site.seconds, elapsed: 0, started: false, outcome: null, troops: [], loot: {},
-    heroKind, heroLevel: HERO_GROWTH.maxLevel, spellBook: Object.keys(HEROES[heroKind].spells), buildings: trainingTargets(site),
+    ...heroBattleRoster(slots), buildings: trainingTargets(site),
   };
 }
 
@@ -498,7 +574,7 @@ export function beginRaid(state, raidId) {
   requireRule(canStartRaid(state), '탐험 친구를 훈련하거나 영웅을 영입해 주세요.');
   state.battle = {
     raidId, remaining: raid.seconds, elapsed: 0, started: false, outcome: null, troops: [], loot: {},
-    ...attendingHero(state),
+    ...attendingParty(state),
     buildings: trainingTargets(raid),
     garrison: raidGarrison(raid.stage ?? 12),
   };
@@ -510,7 +586,7 @@ export function beginOnlineBattle(state, mode, onlineId, site, buildings, now, g
   requireRule(canStartRaid(state), '탐험 친구를 훈련하거나 영웅을 영입해 주세요.');
   state.battle = {
     mode, onlineId, site, raidId: mode, remaining: ONLINE_SECONDS, elapsed: 0, started: false, outcome: null, troops: [], loot: {},
-    ...attendingHero(state), buildings: buildings.map(building => ({ ...building, cooldown: .55 })),
+    ...attendingParty(state), buildings: buildings.map(building => ({ ...building, cooldown: .55 })),
     ...(garrison ? { garrison } : {}),
   };
 }
@@ -537,15 +613,26 @@ export function deployTile(x, y, expansion = 0) {
   return insideBoard(x, y, expansion) && (x === min || y === min || x === max || y === max);
 }
 
+export function battleDeployTile(battle, kind, x, y) {
+  const expansion = battle.site?.expansion ?? 0;
+  if (!battle.heroTeam || heroDeploymentSlot(kind) === undefined) return deployTile(x, y, expansion);
+  const { min, max } = villageBounds(expansion);
+  return insideBoard(x, y, expansion) && Math.min(x - min, y - min, max - x, max - y) <= 1
+    && !battle.buildings.some(building => building.hp > 0 && building.x === x && building.y === y)
+    && !battle.heroTeam.some(slot => slot.hero?.hp > 0 && slot.hero.x === x && slot.hero.y === y);
+}
+
 export function deploy(state, kind, x, y) {
   const battle = state.battle;
   requireRule(battle && battle.mode !== 'defense' && !battle.outcome, '진행 중인 원정이 없습니다.');
-  const hero = kind === 'hero';
-  requireRule(hero ? canDeployHero(battle) : battleTroops(state)[kind] > 0, '배치할 탐험 친구가 없어요.');
-  requireRule(deployTile(x, y, battle.site?.expansion), '가장자리의 표시된 타일에 병력을 배치하세요.');
+  const index = heroDeploymentSlot(kind);
+  const hero = index !== undefined;
+  requireRule(hero ? canDeployHero(battle, index) : Object.hasOwn(UNITS, kind) && battleTroops(state)[kind] > 0, '배치할 영웅이나 탐험 친구가 없어요.');
+  requireRule(battleDeployTile(battle, kind, x, y), '가장자리의 표시된 빈 칸을 선택해 주세요.');
   battle.started = true;
   if (hero) {
-    battle.hero = { id: 1, x, y, hp: heroStats(battle.heroLevel, battle.heroKind).hp, cooldown: .35, facing: 1 };
+    const slot = battleHeroSlots(battle)[index];
+    slot.hero = { id: index + 1, x, y, hp: heroStats(slot.heroLevel, slot.heroKind).hp, cooldown: .35, facing: 1 };
   } else {
     if (battle.mode !== 'practice') state.troops[kind]--;
     spawn(battle, kind, x, y);
@@ -581,21 +668,28 @@ function distance(a, b) {
 
 function heroMaxHp(battle, target) {
   if (battle.garrison?.units.includes(target)) return garrisonHp(target.kind);
-  return target.maxHp ?? (target === battle.hero ? heroStats(battle.heroLevel, battle.heroKind).hp : UNITS[target.kind].hp);
+  if (target.maxHp !== undefined) return target.maxHp;
+  const slot = battleHeroSlots(battle).find(entry => entry.hero === target);
+  return slot ? heroStats(slot.heroLevel, slot.heroKind).hp : UNITS[target.kind].hp;
 }
 
-export function heroSpellStatus(battle, id) {
-  if (!battle?.heroLevel || !battleSpellBook(battle).includes(id)) return { hint: '이 마법을 먼저 배워 주세요.' };
-  if (battleSpellUsed(battle, id)) return { hint: '이번 전투에서 사용했어요.' };
+function heroBattleSides(battle, caster) {
+  const defenders = [...battle.buildings, ...(battle.garrison?.units ?? [])];
+  const fighters = [...battleHeroSlots(battle).flatMap(slot => slot.hero ? [slot.hero] : []), ...battle.troops];
+  if (battle.mode === 'defense') return { origin: battle.buildings.find(item => item.kind === 'keep'), allies: defenders, enemies: fighters };
+  return { origin: caster.hero, allies: fighters, enemies: defenders };
+}
+
+export function heroSpellStatus(battle, id, index = 0) {
+  const caster = battleHeroSlots(battle)[index];
+  if (!caster || !battleSpellBook(caster).includes(id)) return { hint: '이 마법을 먼저 배워 주세요.' };
+  if (battleSpellUsed(caster, id)) return { hint: '이번 전투에서 사용했어요.' };
   if (battle.outcome) return { hint: '전투가 끝났어요.' };
   const defending = battle.mode === 'defense';
-  const origin = defending ? battle.buildings.find(item => item.kind === 'keep') : battle.hero;
-  if (!origin?.hp) return { hint: '영웅이 배치되어 있어야 해요.' };
+  const { origin, allies, enemies } = heroBattleSides(battle, caster);
+  if (!origin?.hp) return { hint: origin ? '영웅이 쓰러졌어요.' : '영웅을 먼저 배치해 주세요.' };
   const spell = SPELLS[id];
-  const allies = id === 'shield' || id === 'heal';
-  const fighters = battle.hero ? [battle.hero, ...battle.troops] : battle.troops;
-  const defenders = [...battle.buildings, ...(battle.garrison?.units ?? [])];
-  const candidates = allies === defending ? defenders : fighters;
+  const candidates = id === 'shield' || id === 'heal' ? allies : enemies;
   const targets = candidates.filter(target => target.hp > 0 && distance(target, origin) <= spell.radius
     && (id !== 'heal' || target.hp < heroMaxHp(battle, target))
     && (id !== 'lull' || defending || Object.hasOwn(UNITS, target.kind) || BUILDINGS[target.kind]?.damage));
@@ -603,28 +697,146 @@ export function heroSpellStatus(battle, id) {
   return { hint, origin, targets };
 }
 
-export function useHeroSpell(state, id) {
+export function useHeroSpell(state, id, index = 0) {
   const battle = state.battle;
-  const { hint, origin, targets } = heroSpellStatus(battle, id);
+  const { hint, origin, targets } = heroSpellStatus(battle, id, index);
   requireRule(!hint, hint);
+  const caster = battleHeroSlots(battle)[index];
   const spell = SPELLS[id];
-  const healing = 30 + Math.max(0, battle.heroLevel - 3) * 10;
+  const healing = 30 + Math.max(0, caster.heroLevel - 3) * 10;
   const hits = targets.map(target => {
     const previousHp = target.hp;
     if (id === 'heal') target.hp = Math.min(target.hp + healing, heroMaxHp(battle, target));
-    else if (id === 'bloom') hurt(target, 32 + battle.heroLevel * 8, battle);
+    else if (id === 'bloom') hurt(target, 32 + caster.heroLevel * 8, battle);
     else if (id === 'shield') target.shieldUntil = battle.elapsed + spell.duration;
     else if (id === 'lull') target.quietUntil = battle.elapsed + spell.duration;
     return { target, hpChange: target.hp - previousHp };
   });
-  (battle.spellsUsed ??= []).push(id);
+  (caster.spellsUsed ??= []).push(id);
   if (battle.mode !== 'defense' && battle.buildings.find(item => item.kind === 'keep').hp === 0) finishRaid(state, 'win');
-  return { origin, hits };
+  return { origin, hits, casterIndex: index };
+}
+
+function planSignature(job, skill, origin, enemies, nearby) {
+  if (job === 'mage') {
+    const targets = nearby.slice(0, 1);
+    while (targets.length && targets.length < skill.targets) {
+      const last = targets.at(-1);
+      const next = nearest(last, enemies.filter(enemy => !targets.includes(enemy) && distance(last, enemy) <= skill.radius));
+      if (!next) break;
+      targets.push(next);
+    }
+    return { targets };
+  }
+  if (job === 'archer') {
+    let targets = [];
+    let center;
+    for (const candidate of nearby) {
+      const cluster = enemies.filter(enemy => distance(candidate, enemy) <= skill.radius);
+      if (cluster.length <= targets.length) continue;
+      center = candidate;
+      targets = cluster;
+    }
+    return { targets, center };
+  }
+  if (job === 'elementalist' && nearby.length) {
+    const center = nearby.find(enemy => distance(enemy, origin) > .01) ?? nearby[0];
+    const length = distance(center, origin);
+    const targets = nearby.filter(enemy => {
+      const dot = (enemy.x - origin.x) * (center.x - origin.x) + (enemy.y - origin.y) * (center.y - origin.y);
+      return dot >= distance(enemy, origin) * length * .65;
+    });
+    return { targets, center };
+  }
+  if (job === 'engineer') return { targets: [nearby.find(enemy => BUILDINGS[enemy.kind]?.damage) ?? nearby[0]].filter(Boolean) };
+  if (job === 'knight') return { targets: nearby.slice(0, 1) };
+  if (job === 'scout') return { targets: nearby.slice(0, skill.targets) };
+  return { targets: nearby };
+}
+
+export function heroSignatureStatus(battle, index = 0) {
+  const caster = battleHeroSlots(battle)[index];
+  const job = caster?.signature;
+  if (!job || !Object.hasOwn(HERO_SKILLS, job)) return { hint: '고유 기술을 먼저 배워 주세요.' };
+  if (caster.signatureUsed) return { hint: '이번 전투에서 사용했어요.' };
+  if (battle.outcome) return { hint: '전투가 끝났어요.' };
+  const { origin, allies, enemies } = heroBattleSides(battle, caster);
+  if (!(origin?.hp > 0)) return { hint: origin ? '영웅이 쓰러졌어요.' : '영웅을 먼저 배치해 주세요.' };
+  const stats = signatureStats(job, caster.heroLevel, caster.signatureGrowth === true);
+  if (job === 'healer' || job === 'guardian' || job === 'bard') {
+    const targets = allies.filter(ally => ally.hp > 0 && distance(origin, ally) <= stats.range
+      && (job !== 'healer' || ally.hp < heroMaxHp(battle, ally)));
+    return { origin, targets, stats, hint: targets.length ? '' : '근처에 체력이 줄어든 아군이 없어요.' };
+  }
+  const living = enemies.filter(enemy => enemy.hp > 0);
+  const nearby = living.filter(enemy => distance(origin, enemy) <= stats.range)
+    .sort((a, b) => distance(origin, a) - distance(origin, b));
+  if (!nearby.length) return { hint: '고유 기술 범위 안에 상대가 없어요.' };
+  return { origin, ...planSignature(job, stats, origin, living, nearby), stats, hint: '' };
+}
+
+function extendEffect(target, key, end) {
+  target[key] = Math.max(target[key] ?? 0, end);
+}
+
+function applySignature(job, stats, target, order, battle, end, growth) {
+  if (stats.power !== undefined && job !== 'healer') {
+    hurt(target, stats.power - (job === 'mage' ? order * 13 : 0), battle);
+  }
+  switch (job) {
+    case 'healer': target.hp = Math.min(heroMaxHp(battle, target), target.hp + stats.power); break;
+    case 'guardian': extendEffect(target, 'bulwarkUntil', end); break;
+    case 'druid':
+      if (target.maxHp === undefined) extendEffect(target, 'rootUntil', end);
+      else if (BUILDINGS[target.kind].damage) extendEffect(target, 'quietUntil', end);
+      break;
+    case 'engineer': extendEffect(target, 'quietUntil', end); break;
+    case 'bard':
+      if (growth) target.inspiredPercent = Math.max(stats.attackBonus,
+        target.inspiredUntil > battle.elapsed ? target.inspiredPercent ?? 30 : 0);
+      extendEffect(target, 'inspiredUntil', end);
+      break;
+  }
+}
+
+export function useHeroSignature(state, job, index = 0) {
+  const battle = state.battle;
+  const caster = battleHeroSlots(battle)[index];
+  requireRule(caster?.signature && job === caster.signature, '출전 영웅의 고유 기술을 골라 주세요.');
+  const { hint, origin, targets, center, stats } = heroSignatureStatus(battle, index);
+  requireRule(!hint, hint);
+  const start = { x: origin.x, y: origin.y };
+  const end = battle.elapsed + (stats.duration ?? 0);
+  let landing;
+  if (job === 'knight') {
+    const target = targets[0];
+    const gap = distance(origin, target);
+    extendEffect(origin, 'shieldUntil', end);
+    if (origin === caster.hero && gap > .01) {
+      origin.facing = (target.x - origin.x) - (target.y - origin.y) < 0 ? -1 : 1;
+      advance(origin, target, 1 - Math.min(gap * .5, .55) / gap);
+      origin.walking = false;
+      landing = { x: origin.x, y: origin.y };
+    }
+  }
+  const hits = targets.map((target, index) => {
+    const oldHp = target.hp;
+    applySignature(job, stats, target, index, battle, end, caster.signatureGrowth);
+    return { target, hpChange: target.hp - oldHp };
+  });
+  caster.signatureUsed = true;
+  if (battle.mode !== 'defense' && battle.buildings.find(item => item.kind === 'keep').hp === 0) finishRaid(state, 'win');
+  return { origin: start, landing, center, hits, stats, casterIndex: index };
 }
 
 function hurt(target, damage, battle) {
-  const amount = target.shieldUntil > battle.elapsed ? Math.ceil(damage / 2) : damage;
+  const shielded = target.shieldUntil > battle.elapsed || target.bulwarkUntil > battle.elapsed;
+  const amount = shielded ? Math.ceil(damage / 2) : damage;
   target.hp = Math.max(0, target.hp - amount);
+}
+
+function inspiredDamage(attacker, damage, battle) {
+  return attacker.inspiredUntil > battle.elapsed ? Math.round(damage * (1 + (attacker.inspiredPercent ?? 30) / 100)) : damage;
 }
 
 function nearest(from, targets) {
@@ -641,12 +853,14 @@ function fight(troop, target, unit, damage, battle, dt, impact, color) {
   if (!target) return;
   const gap = distance(troop, target);
   troop.facing = (target.x - troop.x) - (target.y - troop.y) < 0 ? -1 : 1;
-  troop.walking = gap > unit.range;
+  const needsToMove = gap > unit.range;
+  troop.walking = needsToMove && !(troop.rootUntil > battle.elapsed);
+  if (needsToMove && !troop.walking) return;
   if (troop.walking) {
     advance(troop, target, Math.min(gap - unit.range, unit.speed * dt) / gap);
   } else if (troop.cooldown <= 0 && !(troop.quietUntil > battle.elapsed)) {
     troop.cooldown = troop.kind === 'beetle' ? 1.3 : 1.05;
-    hurt(target, damage, battle);
+    hurt(target, inspiredDamage(troop, damage, battle), battle);
     impact(troop, target, color);
   }
 }
@@ -663,7 +877,9 @@ export function finishRaid(state, outcome) {
     return;
   }
   const raid = raidSite(battle.raidId);
-  if (battle.hero) battle.heroXp = awardHeroXp(heroRecord(state, battle.heroKind ?? DEFAULT_HERO), raid.heroXp);
+  for (const slot of battleHeroSlots(battle)) {
+    if (slot.hero) slot.heroXp = awardHeroXp(heroRecord(state, slot.heroKind ?? DEFAULT_HERO), raid.heroXp);
+  }
   state.progress.wins++;
   if (raid === TREASURE_RAID) {
     state.adventure.treasureCleared = true;
@@ -698,12 +914,12 @@ export function tickBattle(state, delta, impact) {
     }
   }
   deployGarrison(battle);
-  const fighters = battle.hero ? [...battle.troops, battle.hero] : battle.troops;
-  const heroUnit = battle.hero && heroStats(battle.heroLevel, battle.heroKind);
+  const heroUnits = new Map(battleHeroSlots(battle).filter(slot => slot.hero).map(slot => [slot.hero, heroStats(slot.heroLevel, slot.heroKind)]));
+  const fighters = [...battle.troops, ...heroUnits.keys()];
   const guards = battle.garrison?.units ?? [];
   for (const troop of fighters) {
     if (troop.hp <= 0) continue;
-    const unit = troop === battle.hero ? heroUnit : UNITS[troop.kind];
+    const unit = heroUnits.get(troop) ?? UNITS[troop.kind];
     const targets = battle.buildings.filter(building => building.hp > 0);
     const defenses = troop.kind === 'beetle' ? targets.filter(building => BUILDINGS[building.kind].damage) : [];
     const nearby = guards.filter(guard => guard.hp > 0 && distance(troop, guard) <= Math.max(unit.range + .4, UNITS[guard.kind].range + .15));
@@ -723,8 +939,8 @@ export function tickBattle(state, delta, impact) {
     fight(guard, target, unit, garrisonDamage(guard.kind), battle, dt, impact, defending ? 'aqua' : 'red');
     if (target) continue;
     const gap = station ? distance(guard, station) : 0;
-    guard.walking = gap > 0;
-    if (gap > 0) {
+    guard.walking = gap > 0 && !(guard.rootUntil > battle.elapsed);
+    if (guard.walking) {
       guard.facing = (station.x - guard.x) - (station.y - guard.y) < 0 ? -1 : 1;
       const step = unit.speed * dt;
       if (gap <= step) Object.assign(guard, { x: station.x, y: station.y });
@@ -741,7 +957,7 @@ export function tickBattle(state, delta, impact) {
     if (!target || distance(building, target) > defense.range) continue;
     building.cooldown = building.kind === 'mortar' ? 1.25 : 0.77;
     const victims = building.kind === 'mortar' ? living.filter(troop => distance(troop, target) < 0.72) : [target];
-    const damage = Math.round(defense.damage * (1 + ((building.level || 1) - 1) * .4));
+    const damage = inspiredDamage(building, Math.round(defense.damage * (1 + ((building.level || 1) - 1) * .4)), battle);
     for (const troop of victims) hurt(troop, damage, battle);
     impact(building, target, defending ? 'aqua' : 'red');
   }

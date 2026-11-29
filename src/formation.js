@@ -92,7 +92,7 @@ export function createFormation(layer, art, position) {
       const definition = hero ? HEROES[hero.id] : UNITS[soldier.kind];
       const size = hero ? 52 : soldier.kind === 'beetle' || soldier.kind === 'golem' ? 38 : 34;
       const style = 'left:' + point.left + '%;top:' + point.top + '%;--sprite:' + size + ';z-index:' + (42 + Math.round((soldier.x + soldier.y) * 10));
-      const image = '<img src="' + art(definition.art) + '" alt="" draggable="false">';
+      const image = '<img src="' + art(definition.art) + '" data-hero-palette="' + (definition.palette ?? '') + '" alt="" draggable="false">';
       if (hero) return '<button class="formation-hero sprite" type="button" data-action="open-hero" data-value="' + hero.id
         + '" aria-label="영웅 ' + definition.name + ', 레벨 ' + hero.level + '" style="' + style + '">' + image
         + '<span aria-hidden="true">' + definition.name + ' ' + hero.level + '</span></button>';

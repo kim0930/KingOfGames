@@ -1,5 +1,8 @@
 import { MAX_PET_BOND, PET_CARE, petDay, petTrick, PRACTICE_FIELDS, PRACTICE_UNITS_PER_KIND, SHELTER_ANIMALS } from './facilities.js';
-import { HEROES, SPELLS } from './hero.js';
+import { HEROES, HERO_GROWTH, HERO_PARTY_LIMIT, SPELLS } from './hero.js';
+import { HERO_JOBS } from './hero-catalog.js';
+import { HERO_SKILLS, SIGNATURE_LEVEL } from './hero-skills.js';
+import { renderHeroChooser } from './hero-roster.js';
 import { petTrickProps, startPetPerformance } from './pet-performance.js';
 
 export function renderShelter(state, kind, { art, action, safeText, selectedTrick }) {
@@ -60,16 +63,30 @@ export function showPetPlay(dialog, petName, trick, learned) {
   status.textContent = (learned ? '새 재주를 배웠어요! ' + learned.name + '. ' : '') + (trick ? petName + ' · ' + trick.description : '');
 }
 
-export function renderPractice(options, { art, action }) {
-  const { field, hero } = options;
+export function renderPractice(options, { action }) {
+  const { field, heroes, slot, level = HERO_GROWTH.maxLevel } = options;
   const fields = Object.entries(PRACTICE_FIELDS).map(([id, item]) => '<button type="button" class="raid-filter" data-action="practice-field" data-value="'
     + id + '" aria-pressed="' + (field === id) + '">' + item.name + '</button>').join('');
-  const heroes = Object.entries(HEROES).map(([id, item]) => '<button type="button" class="facility-choice" data-action="practice-hero" data-value="'
-    + id + '" aria-pressed="' + (hero === id) + '"><img src="' + art(item.art) + '" alt=""><strong>' + item.name + '</strong></button>').join('');
-  const spells = Object.keys(HEROES[hero].spells).map(id => SPELLS[id].name).join(' · ');
-  return '<p class="dialog-context">영웅을 영입하기 전에도 마법을 쓸 수 있어요. 연습 친구는 종류별로 ' + PRACTICE_UNITS_PER_KIND
+  const selected = HEROES[heroes[slot]];
+  const spells = selected && Object.entries(selected.spells).filter(([, unlock]) => unlock <= level).map(([id]) => SPELLS[id].name).join(' · ');
+  const levels = Array.from({ length: HERO_GROWTH.maxLevel - SIGNATURE_LEVEL + 1 }, (_, index) => {
+    const choice = index + SIGNATURE_LEVEL;
+    return '<button type="button" class="raid-filter" data-action="practice-level" data-value="' + choice
+      + '" aria-pressed="' + (level === choice) + '">레벨 ' + choice + '</button>';
+  }).join('');
+  const team = Array.from({ length: HERO_PARTY_LIMIT }, (_, index) => {
+    const member = HEROES[heroes[index]];
+    const label = (index ? '동료 ' + index : '대장') + (member ? ' · ' + member.name : ' 추가');
+    return '<span><button type="button" class="raid-filter" data-action="practice-slot" data-value="' + index
+      + '" aria-pressed="' + (slot === index) + '"' + (index > heroes.length ? ' disabled' : '') + '>' + label + '</button>'
+      + (member && index ? action('빼기 <span class="hero-slot-name">' + member.name + '</span>', 'practice-drop', index, 'quiet') : '') + '</span>';
+  }).join('');
+  return '<p class="dialog-context">영웅을 영입하기 전에도 레벨을 골라 마법과 고유 기술을 시험할 수 있어요. 연습 친구는 종류별로 ' + PRACTICE_UNITS_PER_KIND
     + '명씩 준비돼 있고 마을 병력은 그대로예요.</p><section class="facility-detail"><h3>연습 장소</h3><div class="facility-actions" role="group" aria-label="연습 장소">'
-    + fields + '</div><p>' + PRACTICE_FIELDS[field].description + '</p></section><section class="facility-detail"><h3>연습 영웅</h3>'
-    + '<div class="facility-choices" role="group" aria-label="연습 영웅">' + heroes + '</div><p>' + spells + '</p>'
+    + fields + '</div><p>' + PRACTICE_FIELDS[field].description + '</p></section><section class="facility-detail"><h3>연습팀</h3>'
+    + '<div class="practice-hero-team" role="group" aria-label="연습팀 자리">' + team + '</div>'
+    + renderHeroChooser() + (selected ? '<p><strong>' + selected.name + ' · ' + HERO_JOBS[selected.job].name + '</strong> · ' + spells + '</p>'
+      + '<p><strong>고유 기술</strong> ' + HERO_SKILLS[selected.job].name + '</p>' : '<p>목록에서 빈 자리에 넣을 영웅을 골라 주세요.</p>')
+    + '<div class="facility-actions" role="group" aria-label="연습 영웅 레벨">' + levels + '</div>'
     + action('연습 시작', 'practice-start', '', 'primary') + '</section>';
 }

@@ -1,3 +1,5 @@
+import { NEW_HEROES } from './hero-catalog.js';
+
 const levels = [0, 40, 110, 200, 320];
 
 export const HERO_GROWTH = {
@@ -6,25 +8,27 @@ export const HERO_GROWTH = {
 };
 
 export const DEFAULT_HERO = 'lumi';
+export const HERO_PARTY_LIMIT = 3;
 export const HEROES = {
   lumi: {
-    name: '루미', title: '햇살 수호자', art: 'hero-lumi', role: '앞줄 보호',
+    name: '루미', title: '햇살 수호자', art: 'hero-lumi', job: 'knight', specialty: '보호', role: '앞줄 보호',
     description: '해바라기 방패로 친구를 지키는 든든한 수호자예요.',
     cost: {}, hp: 180, damage: 30, range: 1.1, speed: 1.02, defense: 45,
     spells: { shield: 1, bloom: 2, heal: 3 },
   },
   miru: {
-    name: '미루', title: '바람길 안내자', art: 'hero-miru', role: '멀리서 공격',
+    name: '미루', title: '바람길 안내자', art: 'hero-miru', job: 'mage', specialty: '기동', role: '멀리서 공격',
     description: '바람개비를 돌려 멀리 있는 목표에 별바람을 보내요.',
     cost: { ember: 160 }, hp: 135, damage: 34, range: 2.55, speed: 1.33, defense: 30,
     spells: { bloom: 1, lull: 2, shield: 4 },
   },
   naru: {
-    name: '나루', title: '물결 길잡이', art: 'hero-naru', role: '회복과 지원',
+    name: '나루', title: '물결 길잡이', art: 'hero-naru', job: 'healer', specialty: '회복', role: '회복과 지원',
     description: '물방울 지팡이로 친구와 마을을 돌보는 길잡이예요.',
     cost: { aether: 140 }, hp: 158, damage: 24, range: 1.9, speed: 1.11, defense: 52,
     spells: { heal: 1, lull: 2, shield: 3 },
   },
+  ...NEW_HEROES,
 };
 
 export const SPELLS = {
@@ -48,6 +52,22 @@ export function heroRecord(state, id) {
 
 export function activeHeroId(state) {
   return state.activeHero ?? Object.keys(HEROES).find(id => heroRecord(state, id));
+}
+
+export function heroParty(state) {
+  const leader = activeHeroId(state);
+  return leader ? [leader, ...(state.heroSupport ?? [])] : [];
+}
+
+export function battleHeroSlots(battle) {
+  return battle?.heroTeam ?? (battle?.heroLevel ? [battle] : []);
+}
+
+export function heroDeploymentSlot(kind) {
+  if (kind === 'hero') return 0;
+  if (typeof kind !== 'string') return;
+  const match = /^hero:([0-9])$/.exec(kind);
+  if (match && Number(match[1]) < HERO_PARTY_LIMIT) return Number(match[1]);
 }
 
 export function heroStats(level, id = DEFAULT_HERO) {
