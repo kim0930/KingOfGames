@@ -1152,7 +1152,7 @@ function renderModal() {
   paint($('dialog-content'), '<div class="dialog-head"><div><div class="panel-eyebrow">' + label + '</div><h2 id="dialog-title">' + title + '</h2></div>'
     + (type === 'result' ? '' : '<button id="dialog-close" type="button" class="square-button" data-action="close" aria-label="닫기">×</button>')
     + '</div><div class="dialog-body">' + body + '</div>' + (footer ? '<div class="dialog-footer">' + footer + '</div>' : ''));
-  if (type === 'arcade') arcade.refreshEarth(dialog);
+  if (type === 'arcade') arcade.refresh(dialog);
   if (type === 'train') refreshTrainingClocks(Date.now());
   if (modal.heroBrowser) refreshHeroChooser();
   if (type === 'football') football.setup(dialog);
@@ -1499,6 +1499,9 @@ function perform(name, value, tile) {
       $('bio-heading')?.focus();
     }
     if (name === 'learn-bio-answer') $('bio-feedback')?.focus();
+    if (['learn-bio-grade', 'learn-bio-topic', 'learn-bio-step'].includes(name)) {
+      dialog.querySelector('[data-action="' + name + '"][aria-pressed="true"]')?.focus({ preventScroll: true });
+    }
     if ((name === 'learn-open' && value === 'math') || name.startsWith('learn-math-')) {
       $(name === 'learn-math-answer' ? 'math-feedback' : 'math-heading')?.focus();
     }

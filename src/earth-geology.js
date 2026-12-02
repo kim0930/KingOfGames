@@ -1,7 +1,10 @@
-import { WIDTH, HEIGHT, TAU, clamp, ease, fill, stroke, gradient, glow, circle, grain, mantleRock, layer, drawLayer, arrow, label, sky, tree, drawContinentalPlate, drawOceanicPlate, slabEdge } from './earth-geology-art.js';
+import { WIDTH, HEIGHT, clamp, ease, fill, stroke, gradient, glow, circle, grain, mantleRock, layer, drawLayer, arrow, label, sky, tree, drawContinentalPlate, drawOceanicPlate, slabEdge } from './earth-geology-art.js';
 import { drawQuake, quakeCases } from './earth-quakes.js';
+import { createMantleFlow } from './earth-mantle-flow.js';
+import { drawStrataScene, strataMotion } from './earth-strata.js';
 
 const MOTION = {
+  strata: strataMotion,
   quake: [
     { duration: 3200, still: 1 },
     { duration: 3000, still: 1 },
@@ -9,7 +12,7 @@ const MOTION = {
   ],
   mantle: [
     { duration: 0, still: 1, note: '지각은 실제로 이 그림보다 훨씬 얇아요.' },
-    { duration: 8500, still: .62, note: '암석 무늬가 위로 올라가 식은 뒤 내려오고, 아래쪽에서 다시 따뜻해지는 모습을 따라가 보세요.' },
+    { duration: 14400, still: .48, note: '밝은 갈색은 상대적으로 따뜻한 암석, 어두운 회청색은 차가운 암석이에요. 암석 무늬를 따라 상승과 하강을 살펴보세요.' },
     null, // The globe has its own controls.
     { duration: 14500, still: .94, note: '왼쪽 해령에서는 새 해양 지각이 만들어져요. 오른쪽에서는 가라앉는 해양판에서 빠져나온 물이 위쪽 맨틀 일부를 녹이고, 마그마가 올라와 화산을 만들어요.' },
   ],
@@ -55,116 +58,39 @@ function drawGlobe() {
   return ctx => drawLayer(ctx, earth);
 }
 
-function mantleCrossSection(ctx) {
-  sky(ctx, true);
-  const coast = 'M0 105 H312 Q341 91 380 91 L425 69 452 80 486 72 522 91 Q585 75 640 91';
-  const terrain = new Path2D(coast + 'V400H0Z');
-  ctx.save();
-  ctx.clip(terrain);
-  mantleRock(ctx);
-  const seabed = 'M0 141 Q93 149 166 141 T312 145';
-  const land = new Path2D(coast + 'V139 Q599 128 565 144 T466 143 Q409 149 386 148 Q350 152 322 155 H0Z');
-  fill(ctx, land, gradient(ctx, 0, 78, 0, 160, ['#699060', '#9c9a65', '#845d50']));
-  stroke(ctx, new Path2D(coast), '#c0bb82', 3);
-  const water = new Path2D(seabed + 'V105H0Z');
-  fill(ctx, water, gradient(ctx, 0, 105, 0, 156, ['#70b4bc', '#326a85', '#244d70']));
-  stroke(ctx, new Path2D(seabed), '#9dcac2', 2);
-  stroke(ctx, new Path2D('M13 116 q45 -5 77 0 m18 4 q48 4 82 -2 m20 9 q41 3 69 -4 M26 130 h37 m12 4 h37'), '#e0f3df7d', 1.75);
-  ctx.restore();
-  tree(ctx, 370, 93, 19, '#42634c');
-  tree(ctx, 397, 86, 22, '#42634c');
-  tree(ctx, 534, 89, 26, '#42634c');
-  tree(ctx, 556, 86, 19, '#42634c');
-}
-
-const mantleTones = [
-  [190, 103, 71], [222, 125, 74], [237, 149, 87], [218, 148, 109],
-  [179, 139, 124], [120, 144, 152], [74, 136, 160], [104, 113, 145], [190, 103, 71],
-];
-const mantleFolds = [
-  { phase: 0, length: .31, lane: .18, width: .75, shade: -8 },
-  { phase: .18, length: .31, lane: -.14, width: .79, shade: 8 },
-  { phase: .39, length: .36, lane: .11, width: .81, shade: -3 },
-  { phase: .62, length: .31, lane: -.09, width: .79, shade: -12 },
-  { phase: .82, length: .31, lane: .07, width: .87, shade: 6 },
-];
-
-function mantlePoint(phase, lane, side) {
-  const angle = phase * TAU;
-  const bend = Math.sin(angle * 2);
-  const across = (110 + 35 * lane) * Math.sin(angle) * (1 + .08 * Math.cos(angle * 2));
-  return [320 + side * (143 - across + 7 * bend), 272 + (76 + 31 * lane) * Math.cos(angle) + 5 * bend];
-}
-
-function mantleTone(phase, shade, opacity) {
-  const position = (phase - Math.floor(phase)) * (mantleTones.length - 1);
-  const index = Math.floor(position);
-  const fraction = position - index;
-  const rgb = mantleTones[index].map((value, i) =>
-    Math.round(value + (mantleTones[index + 1][i] - value) * fraction + shade));
-  return `rgba(${rgb.join(',')},${opacity})`;
-}
-
-function drawMantleFold(ctx, fold, track, advance) {
-  const start = fold.phase + advance;
-  const end = start + fold.length;
-  const point = (t, lateral) => {
-    const taper = .12 + .88 * Math.sin(Math.PI * t) ** .66;
-    const crease = .14 * Math.sin(TAU * (t + fold.phase)) + .05 * Math.sin(TAU * (2 * t + fold.phase));
-    return track(start + fold.length * t, fold.lane + crease + lateral * fold.width * taper);
-  };
-  const sections = 22;
-  const rock = new Path2D();
-  rock.moveTo(...point(0, 1));
-  for (let i = 1; i <= sections; i++) rock.lineTo(...point(i / sections, 1));
-  for (let i = sections; i >= 0; i--) rock.lineTo(...point(i / sections, -1));
-  rock.closePath();
-
-  const [x0, y0] = point(0, 0);
-  const [x1, y1] = point(1, 0);
-  const stone = gradient(ctx, x0, y0, x1, y1, [start, (start + end) / 2, end]
-    .map(phase => mantleTone(phase, fold.shade, .94)));
-  fill(ctx, rock, stone);
-  stroke(ctx, rock, '#3424348a', 2);
-  ctx.save();
-  ctx.clip(rock);
-  for (const [lane, color, weight] of [[-.63, '#392c4278', 4.5], [-.28, '#f1ce9b71', 2], [.13, '#46334674', 5], [.59, '#ffe2aa49', 2.7]]) {
-    const seam = new Path2D();
-    seam.moveTo(...point(.04, lane));
-    for (let i = 2; i < sections; i++) seam.lineTo(...point(i / sections, lane));
-    stroke(ctx, seam, color, weight);
-  }
-  // The creases and fractures travel with each rock fold.
-  for (const t of [.24, .48, .72]) {
-    const [sx, sy] = point(t, -.48);
-    const [mx, my] = point(t + .03, -.07);
-    const [ex, ey] = point(t + .08, .27);
-    stroke(ctx, new Path2D(`M${sx} ${sy} L${mx} ${my} L${ex} ${ey}`), '#25213576', 1.5);
-  }
-  ctx.restore();
-}
-
 function drawFlow() {
-  const background = layer(mantleCrossSection);
-  const warm = '#ffca86';
-  const cool = '#9ee7ef';
-  const mantle = new Path2D(`M0 156 H${WIDTH} V${HEIGHT} H0Z`);
-  const left = (phase, lane) => mantlePoint(phase, lane, -1);
-  const right = (phase, lane) => mantlePoint(phase, lane, 1);
+  const seabed = 'M0 148 C73 150 99 140 167 147 C236 154 258 139 282 132 Q303 129 319 110 Q330 112 342 129 C371 150 421 150 454 145 S567 151 640 152';
+  const rock = new Path2D(seabed + 'V400H0Z');
+  const floorLine = new Path2D(seabed);
+  const background = layer(ctx => {
+    ctx.fillStyle = gradient(ctx, 0, 0, 0, 80, ['#5c8191', '#bac9bb', '#dcd3b1']);
+    ctx.fillRect(0, 0, WIDTH, 74);
+    ctx.fillStyle = gradient(ctx, 0, 62, 0, 156, ['#6f9c9f', '#345f73', '#1e3f58']);
+    ctx.fillRect(0, 62, WIDTH, HEIGHT - 62);
+    stroke(ctx, new Path2D('M0 62 C108 59 169 66 291 62 S510 58 640 63 M22 70 q32 -2 73 0 M397 71 q48 -3 105 0'),
+      '#d6e1cc76', 1.3);
+    ctx.save();
+    ctx.clip(rock);
+    fill(ctx, rock, gradient(ctx, 0, 114, 0, 170, ['#827667', '#5c6261', '#414d55']));
+    grain(ctx, 719, 4100, 107);
+    ctx.translate(0, 7);
+    stroke(ctx, floorLine, '#bebba06d', 2.5);
+    ctx.restore();
+    stroke(ctx, floorLine, '#263f48', 2);
+  });
+  const flow = createMantleFlow({ top: 120, ridge: 319, ridgeBend: -19, west: 64, east: 552, westDip: -50, eastDip: 59 });
+
   return (ctx, progress) => {
     drawLayer(ctx, background);
     ctx.save();
-    ctx.clip(mantle);
-    glow(ctx, 320, 299, 180, '#e899655f');
-    glow(ctx, 64, 276, 125, '#4f859e8a');
-    glow(ctx, 576, 270, 125, '#4f859e8a');
-    for (const fold of mantleFolds) {
-      drawMantleFold(ctx, fold, left, progress);
-      drawMantleFold(ctx, fold, right, progress + .08);
-    }
+    ctx.translate(0, 13);
+    ctx.clip(rock);
+    ctx.translate(0, -13);
+    flow(ctx, progress);
     ctx.restore();
-    label(ctx, '따뜻한 암석', 320, 165, 278, 230, warm);
-    label(ctx, '차가운 암석', 117, 337, 63, 283, cool);
+    label(ctx, '해령', 319, 34, 319, 110, '#e7ddbd');
+    label(ctx, '따뜻한 암석 상승', 281, 225, 311, 268, '#f3c58d');
+    label(ctx, '차가운 암석 하강', 492, 261, 584, 296, '#b6dadd');
   };
 }
 
@@ -172,13 +98,6 @@ const ridgeX = 156;
 const trenchX = 447;
 const magmaArrival = .16;
 const crustCoolingTime = .19;
-const circulation = [
-  [[304, 353], [218, 354], [148, 321], [151, 235]],
-  [[151, 235], [154, 172], [233, 176], [308, 201]],
-  [[308, 201], [386, 226], [406, 231], [436, 293]],
-  [[436, 293], [463, 350], [381, 354], [304, 353]],
-];
-
 function ridgeFloor(x) {
   return 150 - 35 * Math.exp(-Math.abs(x - ridgeX) / 36);
 }
@@ -186,25 +105,6 @@ function ridgeFloor(x) {
 function oceanFloor(x) {
   const bend = Math.max(0, x - 393);
   return ridgeFloor(x) + 1.39 * (bend - 28 * (1 - Math.exp(-bend / 28)));
-}
-
-function tectonicTrack(phase, lane) {
-  const position = (phase - Math.floor(phase)) * circulation.length;
-  const index = Math.floor(position);
-  const t = position - index;
-  const u = 1 - t;
-  const [a, b, c, d] = circulation[index];
-  const x = u ** 3 * a[0] + 3 * u * u * t * b[0] + 3 * u * t * t * c[0] + t ** 3 * d[0];
-  const y = u ** 3 * a[1] + 3 * u * u * t * b[1] + 3 * u * t * t * c[1] + t ** 3 * d[1];
-  const dx = u * u * (b[0] - a[0]) + 2 * u * t * (c[0] - b[0]) + t * t * (d[0] - c[0]);
-  const dy = u * u * (b[1] - a[1]) + 2 * u * t * (c[1] - b[1]) + t * t * (d[1] - c[1]);
-  const width = 25 * lane / Math.hypot(dx, dy);
-  return [x - dy * width, y + dx * width];
-}
-
-function oppositeTectonicTrack(phase, lane) {
-  const [x, y] = tectonicTrack(phase, lane);
-  return [ridgeX - (x - ridgeX) * .68, y + 9];
 }
 
 function drawRidgeMagma(ctx, chamber, conduit, progress) {
@@ -330,6 +230,7 @@ function drawTectonicCycle() {
     V347 Q602 331 552 ${oceanFloor(552)}${slabEdge(552, trenchX, 0, oceanFloor)}Z`);
   const ground = new Path2D(`M0 ${ridgeFloor(0)}${slabEdge(0, trenchX, 0, oceanFloor)} ${coast} V400 H0Z`);
   const mantle = new Path2D(`M0 ${ridgeFloor(0) + 16}${slabEdge(0, trenchX, 16, oceanFloor)} H640 V400 H0Z`);
+  mantle.addPath(wedge);
   const base = layer(ctx => {
     sky(ctx, true);
     ctx.fillStyle = gradient(ctx, 0, 78, 0, 188, ['#7bbcc3', '#40819b', '#285778']);
@@ -342,11 +243,6 @@ function drawTectonicCycle() {
   });
   const texture = layer(ctx => grain(ctx, 895, 4850, 63));
   const land = layer(ctx => {
-    ctx.save();
-    ctx.clip(wedge);
-    mantleRock(ctx);
-    fill(ctx, wedge, '#d692612b');
-    ctx.restore();
     const plateNose = 465;
     drawContinentalPlate(ctx, {
       surface: shore,
@@ -358,6 +254,7 @@ function drawTectonicCycle() {
     tree(ctx, 509, 84, 16, '#42634c');
     tree(ctx, 630, 80, 19, '#42634c');
   });
+  const flow = createMantleFlow({ top: 118, ridge: ridgeX, ridgeBend: 8, west: -96, east: 421, westDip: -32, eastDip: 120 });
   const conduit = new Path2D('M151 114 Q156 111 161 114 L164 145 Q174 163 164 173 L167 198 H145 Q153 178 148 171 Q143 154 150 143Z');
   const chamber = new Path2D('M131 198 Q137 184 153 189 Q172 181 181 195 Q183 211 159 216 Q137 216 131 198Z');
   const vent = new Path2D('M145 126 Q149 117 152 119 Q156 110 160 115 Q163 118 168 125 L165 130 Q156 124 148 130Z');
@@ -368,12 +265,7 @@ function drawTectonicCycle() {
     drawLayer(ctx, base);
     ctx.save();
     ctx.clip(mantle);
-    glow(ctx, ridgeX, 254, 130, '#f09b6550');
-    glow(ctx, trenchX - 28, 275, 94, '#5a9daf50');
-    for (const fold of mantleFolds) {
-      drawMantleFold(ctx, fold, oppositeTectonicTrack, progress + .1);
-      drawMantleFold(ctx, fold, tectonicTrack, progress);
-    }
+    flow(ctx, progress);
     ctx.restore();
     drawRidgeMagma(ctx, chamber, conduit, progress);
 
@@ -440,7 +332,8 @@ export function refreshGeology(container, onQuakeStep) {
   let step = Number(figure.dataset.step);
   let motion = stages[step];
   const scenes = [];
-  let draw = quake ? quakeScene(step) : [drawGlobe, drawFlow, null, drawTectonicCycle][step]();
+  let draw = quake ? quakeScene(step) : geology === 'strata' ? drawStrataScene(step)
+    : [drawGlobe, drawFlow, null, drawTectonicCycle][step]();
   const slider = figure.querySelector('.earth-motion-slider');
   const button = figure.querySelector('.earth-motion-button');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');

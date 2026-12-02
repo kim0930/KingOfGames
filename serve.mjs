@@ -19,13 +19,14 @@ const types = {
   '.js': 'text/javascript; charset=utf-8',
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
+  '.wav': 'audio/wav',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
-async function serveVideo(request, response, file, type) {
+async function serveMedia(request, response, file, type) {
   const info = await stat(file);
   if (!info.isFile()) {
     response.writeHead(404).end('Not found');
@@ -74,8 +75,8 @@ createServer(async (request, response) => {
       response.writeHead(404).end('Not found');
       return;
     }
-    if (type.startsWith('video/')) {
-      await serveVideo(request, response, file, type);
+    if (type.startsWith('video/') || type.startsWith('audio/')) {
+      await serveMedia(request, response, file, type);
       return;
     }
     const body = await readFile(file);

@@ -8,6 +8,7 @@ import { historyEventKey } from './history-comparison.js';
 import { createMathChapter } from './math-chapter.js';
 import { dailyRecruitQuest, QUAKE_QUEST, RECRUIT_LETTERS_REQUIRED, recruitLetterCount } from './adventure.js';
 import { RECRUIT_SUBJECTS } from './recruit-quests.js';
+import { trackPhoto } from './earth-field-lab.js';
 
 const games = {
   math: ['수학', '덧셈·뺄셈부터 분수, 도형, 그래프까지 예제를 보고 연습해요.'],
@@ -18,7 +19,7 @@ const games = {
   patterns: ['규칙 찾기', '숫자나 모양의 규칙을 찾아 다음에 올 것을 골라요.', 'kite'],
   elements: ['원소주기율표', '원소 20가지와 금속의 이온화 경향을 살펴보고 퀴즈를 풀어요.'],
   earth: ['지구과학', '지진과 달, 공룡과 고래를 그림과 사진으로 탐험해요.'],
-  biology: ['생물', '세포, 식물, 동물의 한살이와 먹이사슬을 사진으로 살펴봐요.'],
+  biology: ['생물', '동물과 식물의 한살이, 생태계와 우리 몸을 관찰하고 한국어 해설을 들어요.'],
   'korean-history': ['한국 역사', '사건 연표와 고려·조선의 신분제, 역대 왕을 살펴봐요.'],
   'world-history': ['세계 역사', '고대 문명부터 현대까지, 세계 연표와 미국 역사를 살펴봐요.'],
 };
@@ -144,6 +145,7 @@ export function createArcade(art, readRecord, recordTime, finishRound = () => {}
 
   function reset() {
     if (round?.type === 'earth') earth.reset();
+    if (round?.type === 'biology') biology.reset();
     round = null;
   }
 
@@ -214,7 +216,7 @@ export function createArcade(art, readRecord, recordTime, finishRound = () => {}
     if (id === 'math') return '<span class="math-cover" aria-hidden="true"><span>+</span><span>×</span></span>';
     if (id === 'elements') return elementBadge(ELEMENTS[7]);
     if (id === 'earth') return '<img class="earth-cover" src="' + art('earth/triceratops') + '" alt="" draggable="false">';
-    if (id === 'biology') return '<img class="bio-cover" src="' + art('biology/frog') + '" alt="" draggable="false">';
+    if (id === 'biology') return '<img class="bio-cover" src="' + art('biology/pond') + '" alt="" draggable="false">';
     if (Object.hasOwn(historyChapters, id)) return history.cover(id);
     return picture(item);
   }
@@ -340,7 +342,8 @@ export function createArcade(art, readRecord, recordTime, finishRound = () => {}
     }
     return '<section class="recruit-letters recruit-quest-detail" data-subject="' + subject + '" aria-labelledby="daily-quest-title">'
       + '<span class="recruit-quest-subject">' + label + '</span><h3 id="daily-quest-title" tabindex="-1">' + title + '</h3>'
-      + '<p class="recruit-quest-prompt">' + prompt + '</p>' + task
+      + '<p class="recruit-quest-prompt">' + prompt + '</p>'
+      + (day === current.day && quest.evidence === 'goseong-tracks' ? trackPhoto(art) : '') + task
       + (day === current.day ? control('관련 학습 보기', 'recruit-quest-study') : '') + '</section>';
   }
 
@@ -383,13 +386,14 @@ export function createArcade(art, readRecord, recordTime, finishRound = () => {}
     if (element.textContent !== current) element.textContent = current;
   }
 
-  function refreshEarth(container) {
+  function refresh(container) {
     if (round?.type === 'earth') earth.refresh(container);
+    biology.refresh(round?.type === 'biology' ? container : undefined);
   }
 
   function setMoonTick(value, container) {
     if (round?.type === 'earth') earth.setMoonTick(value, container);
   }
 
-  return { handle, render, reset, refreshClock, changeVisibility, refreshEarth, setMoonTick };
+  return { handle, render, reset, refreshClock, changeVisibility, refresh, setMoonTick };
 }

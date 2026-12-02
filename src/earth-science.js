@@ -6,8 +6,11 @@ import { hotspotFigure } from './earth-volcanoes.js';
 import { quakeCases } from './earth-quakes.js';
 import { koreanQuakeComparison, quakeMapCard, refreshQuakeMap } from './earth-quake-map.js';
 import { QUAKE_QUEST } from './adventure.js';
+import { strataChapter, strataPhotos } from './earth-strata.js';
+import { createFieldLab, fieldChapter, trackPhoto } from './earth-field-lab.js';
 
 const photos = {
+  ...strataPhotos,
   fault: ['샌안드레아스 단층을 하늘에서 찍은 사진', '계곡을 가로지르는 긴 경계선을 찾아보세요.', 'Aerial-SanAndreas-CarrizoPlain.jpg', 'John Wiley', 'by/3.0'],
   'mantle-photo': ['화산암에 담겨 올라온 초록색 맨틀 암석 조각', '회색 화산암 한가운데 맨틀에서 온 감람암이 보여요.', 'Peridotite mantle xenolith in vesicular phonotephrite (Peridot Mesa Flow, Middle Pleistocene, 580 ka; Peridot Mesa, San Carlos Volcanic Field, Arizona) 4 (15427563898).jpg', 'James St. John', 'by/2.0'],
   moon: ['보름달의 실제 표면 사진', '', 'FullMoon2010.jpg', 'Gregory H. Revera', 'by-sa/3.0'],
@@ -36,7 +39,7 @@ const chapters = {
     source: ['미국 지질조사국', 'https://pubs.usgs.gov/gip/dynamic/inside.html'],
     steps: [
       { name: '지구 속', title: '지각과 핵 사이에 두꺼운 맨틀이 있어요', text: '맨틀은 대부분 고체 암석이에요. 아주 긴 시간이 지나면 맨틀 암석도 모양이 변하고 매우 천천히 움직여요.', view: '지구를 반으로 잘랐을 때 보이는 바깥쪽의 얇은 지각, 두꺼운 맨틀, 가운데의 핵' },
-      { name: '맨틀의 흐름', title: '온도 차이로 암석이 천천히 움직여요', text: '깊은 곳에서 데워진 암석은 밀도가 작아져 올라가고, 위쪽에서 식은 암석은 밀도가 커져 내려갈 수 있어요. 맨틀의 고체 암석이 아주 오랜 시간에 걸쳐 모양을 바꾸며 순환하는 모습을 단순하게 그렸어요.', view: '주황빛 암석층은 가운데서 솟아오르고, 푸른빛 암석층은 양옆에서 내려가 아래쪽으로 돌아오는 맨틀 단면' },
+      { name: '맨틀의 흐름', title: '온도 차이로 암석이 천천히 움직여요', text: '맨틀은 대부분 고체 암석이에요. 상대적으로 따뜻한 암석은 천천히 올라가고, 차갑고 밀도가 큰 암석은 아래로 내려갈 수 있어요. 암석이 오랜 시간에 걸쳐 변형되는 모습을 시간과 깊이의 축척을 줄여 보여 줘요.', view: '해령 아래 갈색 암석이 올라가 옆으로 퍼지고, 옆의 회청색 암석이 내려가는 맨틀 단면', source: 'https://www.usgs.gov/faqs/are-tectonic-plates-floating-magma' },
       {
         name: '판의 이동',
         title: '지구본으로 보는 판의 이동',
@@ -53,6 +56,8 @@ const chapters = {
       },
     ],
   },
+  strata: strataChapter,
+  field: fieldChapter,
   solar: {
     name: '태양계',
     hook: '행성의 공전과 자전',
@@ -177,8 +182,8 @@ function external(href, label) {
 }
 
 function photoCredit(key) {
-  const [, , file, creator, license] = photos[key];
-  const original = external('https://commons.wikimedia.org/wiki/File:' + encodeURIComponent(file.replaceAll(' ', '_')), creator);
+  const [, , file, creator, license, sourceUrl] = photos[key];
+  const original = external(sourceUrl ?? 'https://commons.wikimedia.org/wiki/File:' + encodeURIComponent(file.replaceAll(' ', '_')), creator);
   const terms = license ? external('https://creativecommons.org/licenses/' + license + '/', 'CC ' + license.replace('/', ' ').toUpperCase()) : '퍼블릭 도메인';
   return '<small class="earth-credit">사진 ' + original + ' · ' + terms + ' · 크기 및 형식 조정</small>';
 }
@@ -215,6 +220,7 @@ function refreshRemoteVideo(container) {
 
 export function createEarthScience(art, control, completeQuakeQuest) {
   const solar = createSolarSystem(control);
+  const field = createFieldLab();
   let chapter = 'quake';
   let selected = {};
   let quakeCause = 'divergent';
@@ -288,6 +294,8 @@ export function createEarthScience(art, control, completeQuakeQuest) {
   function refresh(container) {
     solar.refresh(container);
     refreshMoon(container);
+    if (chapter === 'strata') refreshGeology(container);
+    if (chapter === 'field') field.refresh(container);
     if (chapter === 'mantle') {
       refreshGeology(container);
       refreshPlateGlobe(container);
@@ -421,8 +429,8 @@ export function createEarthScience(art, control, completeQuakeQuest) {
     const quake = chapter === 'quake' ? quakeCases[quakeCause] : null;
     const transform = quake && !compareKorea && quakeCause === 'transform';
     const [sourceLabel, sourceURL] = quake ? ['미국 지질조사국', quake.source] : active.source;
-    const stepSource = active.steps?.[selected[chapter]]?.source;
-    const reference = '<p class="earth-reference">더 알아보기 · ' + external(stepSource ?? sourceURL, sourceLabel) + '</p>';
+    const stepReference = active.steps?.[selected[chapter] ?? 0];
+    const reference = '<p class="earth-reference">더 알아보기 · ' + external(stepReference?.source ?? sourceURL, stepReference?.sourceLabel ?? sourceLabel) + '</p>';
     if (chapter === 'solar') {
       return {
         title: '지구과학',
@@ -454,6 +462,11 @@ export function createEarthScience(art, control, completeQuakeQuest) {
     } else if (step.globe) {
       exhibit = '<div class="earth-exhibit earth-geology-exhibit">' + plateGlobeFigure()
         + '<div class="earth-geology-notes">' + summary + plateGlobeControls(external) + '</div></div>' + hotspotFigure(external);
+    } else if (chapter === 'field') {
+      exhibit = summary + field.render(index, index === 3 ? trackPhoto(art, true) : '');
+    } else if (chapter === 'strata') {
+      exhibit = '<div class="earth-exhibit earth-geology-exhibit earth-strata-exhibit">' + geologyFigure(chapter, index, step.view)
+        + '<div class="earth-geology-notes">' + summary + photo(step.photo, step.photoTitle) + '</div></div>';
     } else if (chapter === 'mantle') {
       const model = geologyFigure(chapter, index, step.view);
       exhibit = step.fullWidth ? model + summary

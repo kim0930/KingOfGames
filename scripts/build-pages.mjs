@@ -27,7 +27,7 @@ mkdirSync(output);
 for (const file of ['styles.css', 'manifest.webmanifest']) {
   copyFileSync(join(root, file), join(output, file));
 }
-copyBrowserFiles('assets', ['.jpg', '.js', '.mp4', '.png', '.webm', '.webp']);
+copyBrowserFiles('assets', ['.jpg', '.js', '.mp4', '.png', '.wav', '.webm', '.webp']);
 copyBrowserFiles('src', ['.js']);
 
 let html = readFileSync(join(root, 'index.html'), 'utf8');

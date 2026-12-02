@@ -1,18 +1,36 @@
 import { shuffle } from './arcade-rules.js';
 import { imagePreviewButton, zoomableImage } from './arcade-image-viewer.js';
-import { biologyPhotos, biologyQuestions, biologyTopics } from './biology-data.js';
+import { biologyPhotos } from './biology-data.js';
+import { biologyGroups, biologyIllustrations, curriculumQuestions, curriculumSource, curriculumTopics } from './biology-curriculum.js';
+import { biologyModel } from './biology-models.js';
+import { attachDigestion, digestionModel } from './biology-digestion.js';
+import { attachPlantModel, plantModel } from './biology-plants.js';
 
 function link([label, url]) {
   return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
 }
 
 export function createBiology(art, control, finishQuiz = () => {}) {
-  let topic = 'cells';
+  let group = biologyGroups[0];
+  let topic = group.topics[0];
   let step = 0;
   let quiz = null;
+  let activePanel = null;
+  let detachModel;
+
+  function refresh(container) {
+    const panel = container?.querySelector('[data-bio-digestion], [data-bio-plants]') ?? null;
+    if (panel === activePanel) return;
+    detachModel?.();
+    activePanel = panel;
+    const attach = panel?.hasAttribute('data-bio-plants') ? attachPlantModel : attachDigestion;
+    detachModel = panel ? attach(panel) : undefined;
+  }
 
   function reset() {
-    topic = 'cells';
+    refresh();
+    group = biologyGroups[0];
+    topic = group.topics[0];
     step = 0;
     quiz = null;
   }
@@ -21,14 +39,22 @@ export function createBiology(art, control, finishQuiz = () => {}) {
     if (command === 'bio-study') {
       quiz = null;
     } else if ((command === 'bio-quiz' && !quiz) || command === 'bio-retry') {
+      const questions = shuffle(curriculumQuestions.filter(item => group.topics.includes(item.topic)), Math.random);
+      const deck = group.id === 'middle' ? group.topics.map(key => questions.find(item => item.topic === key)) : questions;
       quiz = {
-        deck: shuffle(biologyQuestions, Math.random).map(item => ({ ...item, choices: shuffle(item.choices, Math.random) })),
+        deck: shuffle(deck, Math.random).map(item => ({ ...item, choices: shuffle(item.choices, Math.random) })),
         index: 0, picked: null, score: 0,
       };
-    } else if (!quiz && command === 'bio-topic' && Object.hasOwn(biologyTopics, value) && topic !== value) {
+    } else if (!quiz && command === 'bio-grade') {
+      const nextGroup = biologyGroups.find(item => item.id === value);
+      if (!nextGroup || nextGroup === group) return;
+      group = nextGroup;
+      topic = group.topics[0];
+      step = 0;
+    } else if (!quiz && command === 'bio-topic' && group.topics.includes(value) && topic !== value) {
       topic = value;
       step = 0;
-    } else if (!quiz && command === 'bio-step' && Number.isInteger(Number(value)) && biologyTopics[topic].steps[Number(value)]) {
+    } else if (!quiz && command === 'bio-step' && Number.isInteger(Number(value)) && value !== '' && curriculumTopics[topic].steps[Number(value)]) {
       step = Number(value);
     } else if (quiz && command === 'bio-answer' && quiz.picked === null) {
       const question = quiz.deck[quiz.index];
@@ -49,27 +75,49 @@ export function createBiology(art, control, finishQuiz = () => {}) {
 
   function photo(name, showCaption) {
     const media = biologyPhotos[name];
+    const [caption, alt] = media ? [media.caption, media.alt] : biologyIllustrations[name];
+    const credit = media ? link([media.credit, media.url]) + ' · ' + link(media.license) + ' · 크기·형식 조정' : '학습용 삽화 · AI 생성';
     const src = art('biology/' + name);
-    return '<figure class="bio-photo">' + zoomableImage(src, media.alt) + '<figcaption>'
-      + (showCaption ? '<div class="bio-photo-heading"><strong>' + media.caption + '</strong>' : '<div class="bio-photo-heading">')
-      + imagePreviewButton(src, showCaption ? media.caption : '문제 사진') + '</div><small>'
-      + link([media.credit, media.url]) + ' · ' + link(media.license) + ' · 크기·형식 조정</small></figcaption></figure>';
+    return '<figure class="bio-photo">' + zoomableImage(src, alt) + '<figcaption>'
+      + '<div class="bio-photo-heading">' + (showCaption ? '<strong>' + caption + '</strong>' : '')
+      + imagePreviewButton(src, showCaption ? caption : '문제 사진') + '</div><small>'
+      + credit + '</small></figcaption></figure>';
   }
 
   function study() {
-    const active = biologyTopics[topic];
+    const active = curriculumTopics[topic];
     const item = active.steps[step];
-    const topics = Object.entries(biologyTopics).map(([key, content]) =>
-      selectedButton(content.name, 'bio-topic', key, 'bio-topic', key === topic)).join('');
+    const grades = biologyGroups.map(({ id, label }) =>
+      selectedButton(label, 'bio-grade', id, 'bio-mode', id === group.id)).join('');
+    const topics = group.topics.map(key =>
+      selectedButton(curriculumTopics[key].name, 'bio-topic', key, 'bio-topic', key === topic)).join('');
     const steps = active.steps.map(({ label }, index) =>
       selectedButton(label, 'bio-step', index, 'bio-step', index === step)
     ).join(active.flow ? '<span class="bio-flow-arrow" aria-hidden="true">→</span>' : '');
-    return '<nav class="bio-topics" aria-label="생물 주제">' + topics + '</nav>'
+    const source = item.source ?? active.source;
+    const digestion = topic === 'body' && step === 1;
+    let plantMode;
+    if (topic === 'plants' && step < 2) plantMode = step === 0 ? 'sprout' : 'grow';
+    if (topic === 'plant-parts' && step === 2) plantMode = 'photosynthesis';
+    if (topic === 'autumn') plantMode = 'autumn';
+    const model = digestion ? digestionModel() : plantMode ? plantModel(plantMode, step) : '';
+    const heading = model ? 'bio-model-note-title' : 'bio-heading';
+    const notes = '<div class="bio-exhibit' + (item.image ? '' : ' bio-exhibit-text') + '">'
+      + (item.image ? photo(item.image, true) : '') + '<section class="bio-notes" aria-labelledby="' + heading + '">'
+      + (model ? '<h4 id="' + heading + '">' + item.title + '</h4>' : '<h3 id="' + heading + '" tabindex="-1">' + item.title + '</h3>')
+      + '<p>' + item.text + '</p><div class="bio-observe"><strong>관찰 포인트</strong><p>' + item.look + '</p></div>'
+      + '<div class="bio-listen"><strong id="bio-audio-label">한국어 해설 듣기</strong>'
+      + '<audio controls preload="none" aria-labelledby="bio-audio-label" src="./assets/sunlit/biology/audio/' + topic + '-' + (step + 1) + '.wav"></audio></div>'
+      + '<small>' + (group.id === 'extra' ? link(source) : link(curriculumSource) + (source ? ' · ' + link(source) : ''))
+      + '</small></section></div>';
+    const lesson = model
+      ? model + '<details class="' + (digestion ? 'bio-digest-notes' : 'bio-plant-notes')
+        + '"><summary>' + (item.image ? '사진과 음성 해설' : '교과서 설명과 음성 해설') + '</summary>' + notes + '</details>'
+      : notes + biologyModel(topic, step, control);
+    return '<nav class="bio-grades" aria-label="학년군">' + grades + '</nav>'
+      + '<nav class="bio-topics" aria-label="생물 주제">' + topics + '</nav>'
       + '<div class="bio-steps' + (active.flow ? ' bio-flow' : '') + '" role="group" aria-label="' + (active.flow ?? active.name + ' 살펴보기') + '">'
-      + steps + '</div><div class="bio-exhibit">' + photo(item.image, true)
-      + '<section class="bio-notes" aria-labelledby="bio-heading"><h3 id="bio-heading" tabindex="-1">' + item.title + '</h3><p>' + item.text
-      + '</p><div class="bio-observe"><strong>관찰 포인트</strong><p>' + item.look + '</p></div>'
-      + '<small>' + link(item.source ?? active.source) + '</small></section></div>';
+      + steps + '</div>' + lesson;
   }
 
   function quizPage() {
@@ -91,7 +139,7 @@ export function createBiology(art, control, finishQuiz = () => {}) {
       + (quiz.picked === question.answer ? '맞았어요!' : '정답은 ‘' + question.answer + '’이에요.')
       + '</strong> ' + question.detail + '</p>' + control(quiz.index + 1 < quiz.deck.length ? '다음 문제' : '결과 보기',
         'bio-next', '', 'action primary') + '</div>' : '';
-    return '<section class="bio-quiz" aria-labelledby="bio-heading"><header><span>문제 ' + (quiz.index + 1) + ' / ' + quiz.deck.length
+    return '<section class="bio-quiz" aria-labelledby="bio-heading"><header><span>' + group.label + ' · 문제 ' + (quiz.index + 1) + ' / ' + quiz.deck.length
       + '</span><h3 id="bio-heading" tabindex="-1">' + question.prompt + '</h3></header>'
       + (question.image ? photo(question.image, false) : '') + '<div class="bio-answers">' + answers + '</div>' + feedback + '</section>';
   }
@@ -107,5 +155,5 @@ export function createBiology(art, control, finishQuiz = () => {}) {
     };
   }
 
-  return { handle, render, reset };
+  return { handle, refresh, render, reset };
 }
